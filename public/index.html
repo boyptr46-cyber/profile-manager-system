@@ -51,9 +51,22 @@
   h3 { grid-column:1/-1; margin:10px 0 0; font-size:13px; padding-bottom:6px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
   .note { grid-column:1/-1; background:var(--hover); border-left:3px solid var(--acc); border-radius:6px; padding:8px 10px; font-size:12px; color:var(--mut); }
   .ua { grid-column:1/-1; font:12px/1.4 Consolas,monospace; color:var(--mut); word-break:break-all; background:var(--bg); border:1px dashed var(--line); border-radius:8px; padding:8px 10px; }
+  .fp { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12px; min-width:300px; max-width:380px; }
+  .fp b { color:var(--mut); font-weight:500; white-space:nowrap; }
+  .fp span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pill { display:inline-block; padding:1px 7px; border-radius:20px; font-size:11px; font-weight:600; margin-right:4px; border:1px solid var(--line); }
+  .pill.hw { background:color-mix(in srgb,var(--acc) 18%,transparent); color:var(--acc); border-color:transparent; }
+  .pill.os { background:color-mix(in srgb,var(--acc2) 18%,transparent); color:var(--acc2); border-color:transparent; }
+  .pill.dc { background:color-mix(in srgb,var(--warn) 22%,transparent); color:var(--warn); border-color:transparent; }
+  .pill.isp { background:color-mix(in srgb,var(--ok) 20%,transparent); color:var(--ok); border-color:transparent; }
+  .pill.mob { background:color-mix(in srgb,var(--acc) 20%,transparent); color:var(--acc); border-color:transparent; }
+  .ipbox { display:flex; flex-direction:column; gap:3px; }
+  td { vertical-align:top; }
+  #toast { position:fixed; bottom:22px; right:22px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ok); padding:12px 16px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.4); z-index:99; display:none; max-width:360px; white-space:pre-line; }
 </style>
 </head>
 <body>
+<div id="toast"></div>
 <header>
   <h1>🧭 Profile Manager</h1>
   <div class="hdr">
@@ -169,6 +182,7 @@ const $ = (s) => document.querySelector(s);
 const api = (url, method = 'GET', body) =>
   fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
     .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText); return r.status === 204 ? null : r.json(); });
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4500); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
@@ -200,7 +214,7 @@ async function refresh() {
       <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
       <td class="mut">${p.proxyServer ? esc(p.proxyServer.replace(/^http:\/\//, '')) : 'Direct'}</td>
       <td id="ip-${p.id}">${ipCell(p)}</td>
-      <td class="mut">${esc(osLabel(p))} · ${p.width}x${p.height}<br>${p.lastGeo ? `📍 ${esc(p.lastGeo.city || '')} ${esc(p.lastGeo.country || '')} · ${esc(p.lastGeo.timezone || '')} · ${esc(p.lastGeo.locale || '')}` : '📍 ikut IP'}</td>
+      <td>${fpCell(p)}</td>
       <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}</td>
       <td class="act">
         ${p.running ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
@@ -208,6 +222,24 @@ async function refresh() {
       </td>
     </tr>`).join('');
   updateSel();
+}
+function gpuName(r) {
+  const m = /ANGLE \([^,]*,\s*(.*?)(?:\s+Direct3D|\s*\/PCIe|,\s*OpenGL|\s*\(|,|\))/.exec(r || '');
+  return m ? m[1] : (r || '-');
+}
+function fpCell(p) {
+  const d = (n, v) => `<b>${n}</b><span title="${esc(v)}">${esc(v)}</span>`;
+  const cores = p.hardwareConcurrency ? `${p.hardwareConcurrency} core` : '? core', ram = p.deviceMemory ? `${p.deviceMemory} GB` : '? GB';
+  const fonts = Array.isArray(p.fonts) ? p.fonts : null;
+  const dev = (n) => n == null ? '–' : n;
+  return `<div style="margin-bottom:4px"><span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${p.width}×${p.height}</span></div>
+    <div class="fp">
+      ${d('WebGL renderer', gpuName(p.webglRenderer))}
+      ${d('WebGL vendor', p.webglVendor || '-')}
+      <b>Fonts</b><span title="${esc(fonts ? fonts.join(', ') : 'Belum diacak – klik Acak')}">${fonts ? fonts.length + ' font (' + esc(fonts.slice(0, 3).join(', ')) + '…)' : '–'}</span>
+      <b>Perangkat</b><span>🎥 ${dev(p.videoInputs)} video in · 🎤 ${dev(p.audioInputs)} audio in · 🔊 ${dev(p.audioOutputs)} audio out</span>
+      ${p.lastGeo ? d('Lokasi', `${p.lastGeo.city || ''} ${p.lastGeo.country || ''} · ${p.lastGeo.timezone || ''} · ${p.lastGeo.locale || ''}`) : d('Lokasi', 'ikut IP')}
+    </div>`;
 }
 const osLabel = (p) => ({ Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux' }[p.platform] || p.platform || 'default');
 
@@ -233,7 +265,7 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
     } else if (kind === 'rand') {
       if (!confirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
       const r = await api('/api/profiles/randomize', 'POST', { ids });
-      alert(`${r.randomized} profil diacak.` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
+      toast(`✅ ${r.randomized} profil diacak (core, RAM, WebGL, resolusi, font, perangkat).` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
     } else if (kind === 'proxy') { openProxyDlg(); return; }
     else if (kind === 'start' || kind === 'stop') {
       for (const id of ids) { const p = profiles.find((x) => x.id === id); if (p && p.running === (kind === 'stop')) await api(`/api/profiles/${id}/${kind}`, 'POST').catch((e) => alert(`${p.name}: ${e.message}`)); }
@@ -317,8 +349,10 @@ function ipCell(p) {
   if (!c) return `<span class="ipc mut" onclick="checkIp('${p.id}')" title="Klik untuk cek"><span class="dot"></span>Belum dicek</span>`;
   const tip = `Dicek ${ago(c.at)} · klik untuk cek ulang`;
   if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${tip}"><span class="dot bad"></span>MATI</span><div class="mut" style="font-size:11px">${esc((c.error || '').replace(/^Gagal mendeteksi lokasi IP \(cek proxy\): /, '').replace(/^apiRequestContext\.\w+: /, '').replace(/connect ECONNREFUSED.*/, 'proxy menolak koneksi').replace(/Timeout.*exceeded.*/i, 'timeout').slice(0, 40))}</div>`;
-  return `<span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(c.country)} ${esc(c.country || '?')} · ${esc(c.ip || '')}</span>
-    <div class="mut" style="font-size:11px">${esc(c.city || '')} · ${c.ms} ms${c.direct ? ' · direct' : ''}</div>`;
+  const t = c.ipType, badge = t ? `<span class="pill ${t === 'DC' ? 'dc' : t === 'MOBILE' ? 'mob' : 'isp'}" title="${t === 'DC' ? 'Data center / hosting' : t === 'MOBILE' ? 'Jaringan seluler' : 'ISP (internet rumahan/kantor)'}">${t}</span>` : '';
+  return `<div class="ipbox"><span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(c.country)} ${esc(c.country || '?')} · ${esc(c.ip || '')}</span>
+    <div>${badge}<span class="mut">${esc(c.city || '')} · ${c.ms} ms${c.direct ? ' · direct' : ''}</span></div>
+    ${c.isp ? `<div class="mut" style="font-size:11px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.isp)}">${esc(c.isp)}</div>` : ''}</div>`;
 }
 async function checkIp(id) {
   if (checking.has(id)) return;
@@ -415,7 +449,11 @@ async function refreshUA() {
 $('#browserSel').onchange = refreshUA;
 $('#osSel').onchange = () => { updateOsNote(); randomize(); };
 
+let fpExtra = {};
+const EXTRA_KEYS = ['fonts', 'videoInputs', 'audioInputs', 'audioOutputs'];
+const pickExtra = (p) => Object.fromEntries(EXTRA_KEYS.filter((k) => p[k] != null).map((k) => [k, p[k]]));
 function fill(p) {
+  fpExtra = pickExtra(p);
   for (const el of $('#form').elements) {
     if (!el.name || !(el.name in p)) continue;
     if (el.type === 'checkbox') el.checked = !!p[el.name]; else el.value = p[el.name] ?? '';
@@ -440,6 +478,7 @@ async function edit(id) {
       const v = p[el.name] ?? DEFAULTS[el.name];
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
     }
+    fpExtra = pickExtra(p);
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
     syncMode(); showUA(); updateOsNote();
@@ -461,7 +500,7 @@ $('#form').onsubmit = async (e) => {
     if (!el.name) continue;
     body[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' && el.value ? Number(el.value) : el.value;
   }
-  body.autoGeo = true;
+  body.autoGeo = true; Object.assign(body, fpExtra);
   let px;
   try { px = readProxy(); if (!px && $('#proxyMode').value === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct'); }
   catch (err) { alert(err.message); return; }

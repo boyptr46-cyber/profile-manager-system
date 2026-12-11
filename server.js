@@ -21,7 +21,7 @@ const FIELDS = [
   'name', 'notes', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os',
+  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -34,6 +34,26 @@ function fingerprintScript(p) {
     ${p.hardwareConcurrency ? `def(Navigator.prototype, 'hardwareConcurrency', ${Number(p.hardwareConcurrency)});` : ''}
     ${p.deviceMemory ? `def(Navigator.prototype, 'deviceMemory', ${Number(p.deviceMemory)});` : ''}
     def(Navigator.prototype, 'webdriver', false);
+    ${p.videoInputs != null || p.audioInputs != null || p.audioOutputs != null ? `
+    try {
+      const mk = (kind, n) => Array.from({ length: n }, (_, i) => {
+        const id = Array.from({ length: 64 }, (_, k) => '0123456789abcdef'[(${Number(p.seed) || 1} * 7919 + i * 104729 + k * 31 + k * k * kind.length) % 16]).join('');
+        return { deviceId: i === 0 ? 'default' : id, kind, label: '', groupId: id.slice(0, 32), toJSON() { return { deviceId: this.deviceId, kind, label: '', groupId: this.groupId }; } };
+      });
+      const devs = [...mk('audioinput', ${Number(p.audioInputs) || 0}), ...mk('videoinput', ${Number(p.videoInputs) || 0}), ...mk('audiooutput', ${Number(p.audioOutputs) || 0})];
+      if (navigator.mediaDevices) navigator.mediaDevices.enumerateDevices = () => Promise.resolve(devs.slice());
+    } catch (e) {}` : ''}
+    ${Array.isArray(p.fonts) && p.fonts.length ? `
+    try {
+      const have = new Set(${JSON.stringify(p.fonts)}.map((x) => x.toLowerCase()));
+      const known = new Set(${JSON.stringify(ALL_KNOWN_FONTS)}.map((x) => x.toLowerCase()));
+      const origCheck = document.fonts && document.fonts.check ? document.fonts.check.bind(document.fonts) : null;
+      if (origCheck) document.fonts.check = function (font, text) {
+        const fam = String(font).replace(/^.*?\\d+(?:px|pt|em|rem|%)\\s*(?:\\/\\s*[^\\s]+\\s*)?/i, '').split(',').map((x) => x.trim().replace(/^["']|["']$/g, '').toLowerCase());
+        for (const f of fam) { if (known.has(f)) return have.has(f); }
+        return origCheck(font, text);
+      };
+    } catch (e) {}` : ''}
     ${p.name ? `
     if (window === window.top) {
       const pre = ${JSON.stringify('[' + p.name + '] ')};
@@ -73,6 +93,8 @@ function fingerprintScript(p) {
 }
 
 // ---------- Geo detection by (proxy) IP ----------
+// Pola nama ISP/organisasi milik penyedia hosting / data center (untuk membedakan DC vs ISP rumahan).
+const DC_RE = /hosting|datacenter|data center|\bcloud|server|\bvps\b|amazon|\baws\b|google|microsoft|azure|digitalocean|\bovh|hetzner|linode|akamai|vultr|contabo|choopa|leaseweb|m247|packet|oracle|alibaba|tencent|colo|dedicated|\bcdn\b|cloudflare|zenlayer|datacamp|quadranet|psychz|frantech|ionos|scaleway|rackspace|upcloud|kamatera|netcup|hostinger|namecheap|godaddy|ucloud|aliyun|ipxo|proxy|vpn/i;
 const COUNTRY_LOCALE = {
   US: 'en-US', GB: 'en-GB', CA: 'en-CA', AU: 'en-AU', NZ: 'en-NZ', IE: 'en-IE', IN: 'en-IN', SG: 'en-SG', ZA: 'en-ZA', PH: 'en-PH',
   ID: 'id-ID', MY: 'ms-MY', TH: 'th-TH', VN: 'vi-VN', JP: 'ja-JP', KR: 'ko-KR', CN: 'zh-CN', TW: 'zh-TW', HK: 'zh-HK',
@@ -124,14 +146,19 @@ async function detectGeo(proxy, hasProxy) {
   try {
     const sources = [
       async () => {
-        const j = await getJson('https://ipwho.is/');
-        if (!j.success) throw new Error(j.message || 'ipwho.is gagal');
-        return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude, lon: j.longitude, timezone: j.timezone && j.timezone.id };
+        const j = await getJson('http://ip-api.com/json/?fields=status,message,query,countryCode,city,lat,lon,timezone,isp,org,as,mobile,proxy,hosting');
+        if (j.status !== 'success') throw new Error(j.message || 'ip-api gagal');
+        const isp = j.isp || j.org || '';
+        const ipType = j.mobile ? 'MOBILE' : (j.hosting || DC_RE.test(`${j.isp} ${j.org} ${j.as}`)) ? 'DC' : 'ISP';
+        return { ip: j.query, country: j.countryCode, city: j.city, lat: j.lat, lon: j.lon, timezone: j.timezone, isp, ipType };
       },
       async () => {
-        const j = await getJson('http://ip-api.com/json/?fields=status,message,query,countryCode,city,lat,lon,timezone');
-        if (j.status !== 'success') throw new Error(j.message || 'ip-api gagal');
-        return { ip: j.query, country: j.countryCode, city: j.city, lat: j.lat, lon: j.lon, timezone: j.timezone };
+        const j = await getJson('https://ipwho.is/');
+        if (!j.success) throw new Error(j.message || 'ipwho.is gagal');
+        const c = j.connection || {};
+        const isp = c.isp || c.org || '';
+        const ipType = DC_RE.test(`${c.isp} ${c.org} ${c.domain}`) ? 'DC' : 'ISP';
+        return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude, lon: j.longitude, timezone: j.timezone && j.timezone.id, isp, ipType };
       },
     ];
     const errs = [];
@@ -405,6 +432,21 @@ const LOCALES = [
 // (mis. whoer.net: "installed fonts do not match the operating system"), jadi default = OS asli.
 const HOST_OS = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform] || 'windows';
 
+const FONT_SETS = {
+  windows: { base: ['Arial', 'Calibri', 'Cambria', 'Consolas', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana', 'Trebuchet MS', 'Impact'],
+    extra: ['Comic Sans MS', 'Lucida Console', 'Palatino Linotype', 'Candara', 'Corbel', 'Constantia', 'Franklin Gothic Medium', 'Segoe Print', 'Segoe Script', 'MS Gothic', 'Microsoft Sans Serif', 'Sylfaen'] },
+  mac: { base: ['Arial', 'Helvetica', 'Helvetica Neue', 'Times New Roman', 'Courier New', 'Georgia', 'Verdana', 'Menlo', 'Monaco', 'Avenir', 'Futura', 'Optima'],
+    extra: ['Gill Sans', 'Palatino', 'Baskerville', 'Didot', 'American Typewriter', 'Hoefler Text', 'Lucida Grande', 'Trebuchet MS', 'Apple Chancery', 'Marker Felt'] },
+  linux: { base: ['DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', 'Liberation Sans', 'Liberation Serif', 'Liberation Mono', 'Noto Sans', 'Ubuntu'],
+    extra: ['Noto Serif', 'Noto Mono', 'Cantarell', 'FreeSans', 'FreeSerif', 'Droid Sans', 'Nimbus Sans', 'Arimo', 'Cousine', 'Tinos'] },
+};
+function randomFonts(os) {
+  const f = FONT_SETS[os] || FONT_SETS.windows;
+  const extra = [...f.extra].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * (f.extra.length - 3)));
+  return [...f.base, ...extra];
+}
+const ALL_KNOWN_FONTS = [...new Set(Object.values(FONT_SETS).flatMap((f) => [...f.base, ...f.extra]))];
+
 function randomFingerprint(os, browser) {
   const key = OS_PRESETS[os] ? os : HOST_OS;
   const o = OS_PRESETS[key];
@@ -422,6 +464,10 @@ function randomFingerprint(os, browser) {
     webglVendor: vendor, webglRenderer: renderer,
     canvasNoise: true,
     seed: Math.floor(Math.random() * 200) + 1,
+    fonts: randomFonts(key),
+    videoInputs: rnd([0, 1, 1, 1]),
+    audioInputs: rnd([1, 1, 2]),
+    audioOutputs: rnd([1, 2, 2, 3]),
   };
 }
 
