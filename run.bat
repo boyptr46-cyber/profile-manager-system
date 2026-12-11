@@ -17,13 +17,14 @@ if errorlevel 1 (
 
 if not exist node_modules (
   title Profile Manager - instalasi pertama
-  echo [1/2] Memasang paket npm ^(sekali saja^)...
+  echo Memasang paket npm ^(sekali saja^)...
   call npm install
   if errorlevel 1 goto :err
-  echo [2/2] Memasang Chromium...
-  call npx playwright install chromium
-  if errorlevel 1 goto :err
 )
+
+REM Dijalankan setiap kali; cepat bila Chromium sudah terpasang
+call npx playwright install chromium
+if errorlevel 1 goto :err
 
 if not exist data mkdir data
 REM Jalankan server tersembunyi lalu tutup jendela ini

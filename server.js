@@ -16,12 +16,13 @@ const load = () => (fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE,
 const save = (list) => fs.writeFileSync(DB_FILE, JSON.stringify(list, null, 2));
 
 const running = new Map(); // id -> BrowserContext
+const timers = new Map(); // id -> { phase: 'on'|'off', until, busy }
 
 const FIELDS = [
   'name', 'notes', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch',
+  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -130,7 +131,7 @@ async function resolveProxy(p) {
   return { proxy, cleanup: async () => {} };
 }
 
-async function detectGeo(proxy, hasProxy) {
+async function detectGeo(proxy, hasProxy, deep) {
   const api = await request.newContext({ proxy, timeout: 12000 });
   // GET + parse JSON dengan pesan error yang bisa dipahami
   const getJson = async (url) => {
@@ -163,7 +164,17 @@ async function detectGeo(proxy, hasProxy) {
     ];
     const errs = [];
     for (const s of sources) {
-      try { return await s(); } catch (e) { errs.push(String(e.message).split('\n')[0]); }
+      try {
+        const res = await s();
+        // Cek silang data center (hanya cek manual, agar kuota gratis tidak habis oleh kill switch)
+        if (deep && res.ipType !== 'DC') {
+          try {
+            const x = await getJson('https://api.ipapi.is/');
+            if (x.ip === res.ip && x.is_datacenter) res.ipType = 'DC';
+          } catch (e) {}
+        }
+        return res;
+      } catch (e) { errs.push(String(e.message).split('\n')[0]); }
     }
     // Pesan paling spesifik (mis. 407) didahulukan
     const best = errs.find((m) => /407|username|ECONNREFUSED|timeout|Timeout/i.test(m)) || errs[0];
@@ -174,11 +185,11 @@ async function detectGeo(proxy, hasProxy) {
 }
 
 // Cek proxy: kembalikan IP keluar, lokasi, dan latensi (ms).
-async function checkProxy(p) {
+async function checkProxy(p, deep) {
   const t0 = Date.now();
   const { proxy, cleanup } = await resolveProxy(p);
   try {
-    const geo = await detectGeo(proxy, !!p.proxyServer);
+    const geo = await detectGeo(proxy, !!p.proxyServer, deep);
     return { ok: true, ms: Date.now() - t0, ...geo };
   } finally {
     await cleanup();
@@ -271,9 +282,22 @@ async function launch(profile) {
     const opts = {
       headless: HEADLESS,
       viewport: { width: Number(eff.width) || 1366, height: Number(eff.height) || 768 },
-      args: ['--disable-blink-features=AutomationControlled'],
+      args: ['--disable-blink-features=AutomationControlled', '--test-type'], // --test-type: sembunyikan banner flag
+      chromiumSandbox: process.platform !== 'linux', // tanpa --no-sandbox
     };
     if (eff.userAgent) opts.userAgent = eff.userAgent;
+    // Ukuran jendela custom, atau mengikuti layar desktop
+    const w = Number(eff.winWidth), h = Number(eff.winHeight);
+    if (w > 0 && h > 0) {
+      // Chrome/Edge punya lebar minimum, jadi ukuran kecil dicapai dengan memperkecil skala 50%
+      const scale = w < 500 || h < 300 ? 0.5 : 1;
+      if (scale !== 1) opts.args.push(`--force-device-scale-factor=${scale}`);
+      opts.args.push(`--window-size=${Math.round(w / scale)},${Math.round(h / scale)}`);
+      opts.viewport = null;
+    } else if (eff.followScreen) {
+      opts.args.push('--start-maximized');
+      opts.viewport = null;
+    }
     if (eff.locale) opts.locale = eff.locale;
     if (eff.timezone) opts.timezoneId = eff.timezone;
     if (geo && geo.lat != null && geo.lon != null) {
@@ -285,8 +309,14 @@ async function launch(profile) {
       opts.proxy = proxy;
       if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS); // cegah WebRTC membocorkan IP asli di luar proxy
     }
-	const extArgs = extensionArgs(profile);
-    if (extArgs) { opts.args.push(...extArgs); opts.ignoreDefaultArgs = ['--disable-extensions']; }
+    const ignore = ['--disable-component-update'];
+    const extArgs = extensionArgs(profile);
+    if (extArgs) { opts.args.push(...extArgs); ignore.push('--disable-extensions'); }
+    opts.ignoreDefaultArgs = ignore;
+    // Pilihan browser = browser asli yang dibuka. Chrome resmi mengabaikan --load-extension,
+    // jadi profil Chrome yang memakai ekstensi tetap dibuka dengan Chromium.
+    if (profile.browser === 'edge') opts.channel = 'msedge';
+    else if (profile.browser === 'chrome' && !extArgs) opts.channel = 'chrome';
     ctx = await chromium.launchPersistentContext(path.join(PROFILES_DIR, profile.id), opts);
     await ctx.addInitScript(fingerprintScript(eff));
     if (wmode === 'block') await ctx.addInitScript(webrtcBlockScript());
@@ -476,6 +506,11 @@ function randomFingerprint(os, browser) {
 }
 
 const app = express();
+// Tolak Host asing (cegah DNS rebinding mencuri cookies/password lewat API lokal)
+app.use((req, res, next) => {
+  if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return res.status(403).end();
+  next();
+});
 app.use(express.json({ limit: '200mb' }));
 app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
@@ -495,14 +530,48 @@ app.post('/api/proxy/check', async (req, res) => {
   const { proxyServer, proxyUsername, proxyPassword } = req.body || {};
   if (!proxyServer && !(req.body && req.body.direct)) return res.json({ ok: false, error: 'Proxy kosong' });
   try {
-    res.json(await checkProxy({ proxyServer, proxyUsername, proxyPassword }));
+    res.json(await checkProxy({ proxyServer, proxyUsername, proxyPassword }, true));
   } catch (e) {
     res.json({ ok: false, error: String(e.message || e).split('\n')[0] });
   }
 });
 app.use(express.static(path.join(__dirname, 'public')));
 
-const withStatus = (p) => ({ ...p, running: running.has(p.id), cookieCount: readCookies(p.id).length });
+// ---------- Timer profil: jalan N menit, jeda M menit, lalu jalan lagi ----------
+const minutes = (v, def) => (Number(v) > 0 ? Number(v) : def) * 60000;
+function startTimer(p) {
+  if (p.timerOn) timers.set(p.id, { phase: 'on', until: Date.now() + minutes(p.onMinutes, 600) });
+  else timers.delete(p.id);
+}
+async function timerTick() {
+  for (const [id, t] of timers) {
+    if (t.busy) continue;
+    const p = load().find((x) => x.id === id);
+    // Timer dimatikan, profil dihapus, atau jendela ditutup manual -> berhenti
+    if (!p || !p.timerOn || (t.phase === 'on' && !running.has(id))) { timers.delete(id); continue; }
+    if (Date.now() < t.until) continue;
+    t.busy = true;
+    try {
+      if (t.phase === 'on') {
+        await saveCookiesNow(id);
+        if (timers.get(id) !== t) continue;
+        await running.get(id)?.close().catch(() => {});
+        running.delete(id);
+        t.phase = 'off'; t.until = Date.now() + minutes(p.offMinutes, 300);
+      } else {
+        if (!running.has(id)) await launch(p);
+        if (timers.get(id) !== t) { await running.get(id)?.close().catch(() => {}); running.delete(id); continue; } // di-Stop saat sedang menyala
+        startTimer(p);
+      }
+    } catch (e) {
+      console.error('Timer', p.name, e.message);
+      t.until = Date.now() + 5 * 60000; // coba lagi 5 menit
+    } finally { t.busy = false; }
+  }
+}
+setInterval(() => timerTick().catch((e) => console.error(e)), 5000);
+
+const withStatus = (p) => ({ ...p, timer: timers.get(p.id) || null, running: running.has(p.id), cookieCount: readCookies(p.id).length });
 
 app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
 
@@ -541,6 +610,52 @@ app.post('/api/profiles/randomize', (req, res) => {
   }
   save(list);
   res.json({ randomized: n, runningNeedRestart: live, version: SERVER_VERSION });
+});
+
+app.post('/api/profiles/timer', (req, res) => {
+  const ids = new Set(req.body.ids || []), list = load();
+  const chosen = list.filter((p) => ids.has(p.id));
+  for (const p of chosen) {
+    p.timerOn = !!req.body.timerOn;
+    p.onMinutes = Number(req.body.onMinutes) || 600;
+    p.offMinutes = Number(req.body.offMinutes) || 300;
+  }
+  save(list);
+  for (const p of chosen) {
+    const t = timers.get(p.id);
+    if (!p.timerOn) timers.delete(p.id);
+    else if (running.has(p.id)) startTimer(p); // langsung berlaku
+    else if (t) timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) });
+  }
+  res.json({ updated: chosen.length });
+});
+
+app.post('/api/profiles/resolution', (req, res) => {
+  const ids = new Set(req.body.ids || []), list = load();
+  const follow = !!req.body.followScreen, w = Math.round(Number(req.body.width)), h = Math.round(Number(req.body.height));
+  if (!follow && !(w > 0 && h > 0)) return res.status(400).json({ error: 'Isi lebar dan tinggi' });
+  let updated = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    p.followScreen = follow;
+    if (!follow) { p.width = w; p.height = h; }
+    p.winWidth = p.winHeight = ''; // ukuran jendela custom akan menimpa resolusi, jadi dikosongkan
+    updated++;
+  }
+  save(list);
+  res.json({ updated });
+});
+
+app.post('/api/profiles/window', (req, res) => {
+  const ids = new Set(req.body.ids || []), list = load();
+  const size = (v) => (Number(v) > 0 ? Math.round(Number(v)) : '');
+  let updated = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    p.winWidth = size(req.body.winWidth); p.winHeight = size(req.body.winHeight); updated++;
+  }
+  save(list);
+  res.json({ updated });
 });
 
 app.post('/api/profiles/proxy', (req, res) => {
@@ -586,6 +701,8 @@ app.put('/api/profiles/:id', (req, res) => {
 
 app.delete('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
+  if (!load().some((p) => p.id === id)) return res.status(404).end();
+  timers.delete(id);
   if (running.has(id)) await running.get(id).close().catch(() => {});
   save(load().filter((p) => p.id !== id));
   fs.rmSync(path.join(PROFILES_DIR, id), { recursive: true, force: true });
@@ -598,6 +715,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
   if (!p) return res.status(404).json({ error: 'Not found' });
   try {
     const ctx = await launch(p);
+    startTimer(p);
     { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
     if (ctx.geo) {
       const list = load();
@@ -618,6 +736,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
 });
 
 app.post('/api/profiles/:id/stop', async (req, res) => {
+  timers.delete(req.params.id);
   const ctx = running.get(req.params.id);
   if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
   running.delete(req.params.id);
@@ -658,6 +777,7 @@ app.post('/api/profiles/:id/cookies', async (req, res) => {
 
 app.delete('/api/profiles/:id/cookies', async (req, res) => {
   const { id } = req.params;
+  if (!load().some((p) => p.id === id)) return res.status(404).end();
   const ctx = running.get(id);
   if (ctx) await ctx.clearCookies().catch(() => {});
   fs.rmSync(cookieFile(id), { force: true });
@@ -694,7 +814,7 @@ app.post('/api/profiles/:id/check', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
   let result;
-  try { result = await checkProxy(p); }
+  try { result = await checkProxy(p, true); }
   catch (e) { result = { ok: false, error: String(e.message || e).split('\n')[0] }; }
   result.at = new Date().toISOString();
   result.direct = !p.proxyServer;
@@ -762,7 +882,7 @@ async function openUi(ownsServer) {
 // ---------- Kill switch proxy ----------
 // Profil yang sedang berjalan DAN memakai proxy dicek berkala lewat proxy-nya sendiri. Jika gagal
 // KILL_FAILS kali berturut-turut, profil langsung dihentikan (cookies disimpan dulu). Profil Direct diabaikan.
-const KILL_INTERVAL = 15000, KILL_FAILS = 2, KILL_TIMEOUT = 12000;
+const KILL_INTERVAL = 30000, KILL_FAILS = 2, KILL_TIMEOUT = 30000;
 const killState = new Map(); // id -> { fails, busy }
 async function killSwitchTick() {
   for (const id of [...running.keys()]) {
@@ -783,7 +903,7 @@ async function killSwitchTick() {
       console.error(`[kill-switch] proxy mati, menghentikan profil "${p.name}": ${err}`);
       const ctx = running.get(id);
       try { await saveCookiesNow(id); } catch (e) {}
-      running.delete(id); killState.delete(id);
+      running.delete(id); killState.delete(id); timers.delete(id);
       await ctx.close().catch(() => {});
       const list = load(), i = list.findIndex((x) => x.id === id);
       if (i >= 0) { list[i].lastKill = { at: new Date().toISOString(), reason: err }; list[i].lastCheck = { ok: false, error: err, at: new Date().toISOString() }; save(list); }

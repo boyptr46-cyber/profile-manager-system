@@ -89,13 +89,16 @@
     <span class="cnt" id="selCnt">0 profil dipilih</span>
     <button class="sec" data-bulk="clone">📑 Clone</button>
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
+    <button class="sec" data-bulk="timer">⏱ Timer</button>
+    <button class="sec" data-bulk="res">🖥 Resolusi</button>
+    <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
     <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
     <button class="sec" data-bulk="start">▶ Start</button>
     <button class="sec" data-bulk="stop">■ Stop</button>
     <button class="sec" data-bulk="del">🗑 Hapus</button>
   </div>
   <div class="tw"><table>
-    <thead><tr><th style="width:32px"><input type="checkbox" id="selAll"></th><th>Nama</th><th>Browser</th><th>Proxy</th><th>IP / Negara</th><th>Fingerprint</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th style="width:32px"><input type="checkbox" id="selAll"></th><th>Nama</th><th>Browser</th><th>IP / Negara</th><th>Fingerprint</th><th>Status</th><th></th></tr></thead>
     <tbody id="list"></tbody>
   </table></div>
 </main>
@@ -121,6 +124,10 @@
     <input type="hidden" name="seed"><input type="hidden" name="userAgent"><input type="hidden" name="platform">
     <label>Resolusi (W x H)
       <span style="display:flex;gap:6px"><input name="width" type="number" style="width:50%"><input name="height" type="number" style="width:50%"></span>
+    </label>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="followScreen" type="checkbox"> Resolusi ikuti layar desktop</label>
+    <label>Ukuran jendela (W x H, kosong = ikut resolusi)
+      <span style="display:flex;gap:6px"><input name="winWidth" type="number" min="200" placeholder="400" style="width:50%"><input name="winHeight" type="number" min="100" placeholder="200" style="width:50%"></span>
     </label>
     <label>CPU cores<input name="hardwareConcurrency" type="number"></label>
     <label>RAM (GB)<input name="deviceMemory" type="number"></label>
@@ -151,6 +158,11 @@
       <input name="killSwitch" type="checkbox" checked style="margin-top:3px">
       <span>🛡 Kill switch: hentikan profil otomatis jika proxy mati<div class="mut">Dicek tiap 15 dtk; 2× gagal berturut-turut → profil di-Stop (cookies disimpan). Tidak berlaku untuk mode Direct.</div></span>
     </label>
+
+    <h3>Timer</h3>
+    <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
+    <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
+    <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
 
     <h3>Cookies</h3>
     <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
@@ -199,6 +211,73 @@ function askConfirm(msg) {
     document.body.appendChild(d); d.showModal();
   });
 }
+function timerDlg(ids) {
+  const p = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;
+  const d = document.createElement('dialog');
+  d.style.width = '380px';
+  d.innerHTML = `<div style="margin-bottom:12px">⏱ Timer — ${p ? esc(p.name) : ids.length + ' profil'}</div>
+    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" ${!p || p.timerOn ? 'checked' : ''}> Aktifkan timer</label>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <label style="width:50%">Nyala (menit)<input type="number" min="1" value="${esc((p && p.onMinutes) || 600)}"></label>
+      <label style="width:50%">Jeda (menit)<input type="number" min="1" value="${esc((p && p.offMinutes) || 300)}"></label>
+    </div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></div>`;
+  const [on, onM, offM] = d.querySelectorAll('input');
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset.v;
+    if (v == null) return;
+    close();
+    if (v !== '1') return;
+    try {
+      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value });
+      toast(on.checked ? '✅ Timer disimpan. Profil yang belum jalan: klik Start.' : '✅ Timer dimatikan.');
+    } catch (err) { alert(err.message); }
+    refresh();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+function resDlg(ids) {
+  const d = document.createElement('dialog');
+  d.style.width = '380px';
+  d.innerHTML = `<div style="margin-bottom:12px">🖥 Resolusi untuk ${ids.length} profil</div>
+    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" checked> Ikuti layar desktop (bawaan)</label>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <input type="number" min="200" value="1366" disabled style="width:50%"><input type="number" min="200" value="768" disabled style="width:50%">
+    </div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+  const [follow, w, h] = d.querySelectorAll('input');
+  follow.onchange = () => { w.disabled = h.disabled = follow.checked; };
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset.v;
+    if (v == null) return;
+    close();
+    if (v !== '1') return;
+    try {
+      const r = await api('/api/profiles/resolution', 'POST', { ids, followScreen: follow.checked, width: w.value, height: h.value });
+      toast(`✅ ${r.updated} profil diperbarui. Stop lalu Start agar berlaku.`);
+    } catch (err) { alert(err.message); }
+    refresh();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+function askSize(n) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.style.width = '380px';
+    d.innerHTML = `<div style="margin-bottom:12px">Ukuran jendela untuk ${n} profil (kosongkan = normal)</div>
+      <div style="display:flex;gap:8px"><input type="number" value="400" style="width:50%"><input type="number" value="200" style="width:50%"></div>
+      <div class="row" style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+    const [w, h] = d.querySelectorAll('input');
+    const done = (v) => { d.close(); d.remove(); resolve(v); };
+    d.onclick = (e) => { const v = e.target.dataset.v; if (v != null) done(v === '1' ? { winWidth: w.value, winHeight: h.value } : null); };
+    d.oncancel = () => done(null);
+    document.body.appendChild(d); d.showModal();
+  });
+}
 window.alert = (m) => toast(String(m));
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4500); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -206,7 +285,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 3) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true, onMinutes: 600, offMinutes: 300 };
 
 // ---- Tema ----
 const themeSel = $('#themeSel');
@@ -224,19 +303,19 @@ async function refresh() {
   profiles = await api('/api/profiles');
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
   const tb = $('#list');
-  if (!profiles.length) tb.innerHTML = '<tr><td colspan="8" class="empty">Belum ada profil.</td></tr>';
+  if (!profiles.length) tb.innerHTML = '<tr><td colspan="7" class="empty">Belum ada profil.</td></tr>';
   else tb.innerHTML = profiles.map((p) => `
     <tr>
       <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
       <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
         <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
       <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
-      <td class="mut">${p.proxyServer ? esc(p.proxyServer.replace(/^http:\/\//, '')) : 'Direct'}</td>
       <td id="ip-${p.id}">${ipCell(p)}</td>
       <td>${fpCell(p)}</td>
-      <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}</td>
+      <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
       <td class="act">
-        ${p.running ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+        ${p.running || p.timer ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+        <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)}` : ''}</button>
         <button class="sec" onclick="edit('${p.id}')">Edit</button>
       </td>
     </tr>`).join('');
@@ -247,18 +326,13 @@ function gpuName(r) {
   return m ? m[1] : (r || '-');
 }
 function fpCell(p) {
-  const d = (n, v) => `<b>${n}</b><span title="${esc(v)}">${esc(v)}</span>`;
   const cores = p.hardwareConcurrency ? `${p.hardwareConcurrency} core` : '? core', ram = p.deviceMemory ? `${p.deviceMemory} GB` : '? GB';
-  const fonts = Array.isArray(p.fonts) ? p.fonts : null;
-  const dev = (n) => n == null ? '–' : n;
-  return `<div style="margin-bottom:4px"><span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${p.width}×${p.height}</span></div>
-    <div class="fp">
-      ${d('WebGL renderer', gpuName(p.webglRenderer))}
-      ${d('WebGL vendor', p.webglVendor || '-')}
-      <b>Fonts</b><span title="${esc(fonts ? fonts.join(', ') : 'Belum diacak – klik Acak')}">${fonts ? fonts.length + ' font (' + esc(fonts.slice(0, 3).join(', ')) + '…)' : '–'}</span>
-      <b>Perangkat</b><span>🎥 ${dev(p.videoInputs)} video in · 🎤 ${dev(p.audioInputs)} audio in · 🔊 ${dev(p.audioOutputs)} audio out</span>
-      ${p.lastGeo ? d('Lokasi', `${p.lastGeo.city || ''} ${p.lastGeo.country || ''} · ${p.lastGeo.timezone || ''} · ${p.lastGeo.locale || ''}`) : d('Lokasi', 'ikut IP')}
-    </div>`;
+  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${p.followScreen ? 'Layar desktop' : esc(p.width) + '×' + esc(p.height)}</span>${p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}`;
+}
+function timerInfo(p) {
+  if (!p.timer) return '';
+  const m = Math.max(0, Math.ceil((p.timer.until - Date.now()) / 60000));
+  return `<div class="mut" style="font-size:11px">⏱ ${p.timer.phase === 'on' ? 'jeda' : 'nyala lagi'} dalam ${m} mnt</div>`;
 }
 const osLabel = (p) => ({ Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux' }[p.platform] || p.platform || 'default');
 
@@ -286,8 +360,16 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       const r = await api('/api/profiles/randomize', 'POST', { ids });
       toast(`✅ ${r.randomized} profil diacak (core, RAM, WebGL, resolusi, font, perangkat).` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
     } else if (kind === 'proxy') { openProxyDlg(); return; }
+    else if (kind === 'timer') { timerDlg(ids); return; }
+    else if (kind === 'res') { resDlg(ids); return; }
+    else if (kind === 'win') {
+      const size = await askSize(ids.length);
+      if (!size) return;
+      const r = await api('/api/profiles/window', 'POST', { ids, ...size });
+      toast(`✅ ${r.updated} profil diperbarui. Berlaku saat Start berikutnya.`);
+    }
     else if (kind === 'start' || kind === 'stop') {
-      for (const id of ids) { const p = profiles.find((x) => x.id === id); if (p && p.running === (kind === 'stop')) await api(`/api/profiles/${id}/${kind}`, 'POST').catch((e) => alert(`${p.name}: ${e.message}`)); }
+      for (const id of ids) { const p = profiles.find((x) => x.id === id); if (p && (p.running || (kind === 'stop' && !!p.timer)) === (kind === 'stop')) await api(`/api/profiles/${id}/${kind}`, 'POST').catch((e) => alert(`${p.name}: ${e.message}`)); }
     } else if (kind === 'del') {
       if (!await askConfirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
       for (const id of ids) await api(`/api/profiles/${id}`, 'DELETE');
@@ -459,7 +541,9 @@ function updateOsNote() {
   if (v && hostOs && v !== hostOs) { n.style.display = 'block'; n.textContent = `⚠ Komputer ini ${OS_NAME[hostOs]}, tapi kamu memilih ${OS_NAME[v]}. Font & Client Hints asli tidak cocok sehingga mudah terdeteksi. Disarankan pakai OS komputer ini.`; }
   else n.style.display = 'none';
 }
-function showUA() { $('#uaPrev').textContent = 'User-Agent: ' + ($('#form').elements.userAgent.value || '(default Chromium)'); }
+function syncScreen() { const f = $('#form').elements; f.width.disabled = f.height.disabled = f.followScreen.checked; }
+$('#form').elements.followScreen.onchange = syncScreen;
+function showUA() { syncScreen(); $('#uaPrev').textContent = 'User-Agent: ' + ($('#form').elements.userAgent.value || '(default Chromium)'); }
 async function refreshUA() {
   const f = $('#form').elements;
   try { const r = await api(`/api/ua?browser=${f.browser.value}&os=${f.os.value}`); f.userAgent.value = r.userAgent; f.platform.value = r.platform; } catch (e) {}
