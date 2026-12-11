@@ -67,6 +67,7 @@
 </head>
 <body>
 <div id="toast"></div>
+<div id="oldSrv" style="display:none;background:#b42318;color:#fff;padding:10px 24px;font-weight:600">⚠ Server lama masih berjalan di latar belakang (versi tidak cocok), jadi fitur baru/acak tidak bekerja. Tutup aplikasi, buka Task Manager → akhiri semua "Node.js JavaScript Runtime" &amp; "chrome/chromium", lalu jalankan run.bat lagi.</div>
 <header>
   <h1>🧭 Profile Manager</h1>
   <div class="hdr">
@@ -186,6 +187,7 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
+api('/api/info').then((i) => { if ((i.version || 0) < 3) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
 const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome' };
 

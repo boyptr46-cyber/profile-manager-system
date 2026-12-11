@@ -387,9 +387,13 @@ const OS_PRESETS = {
       ['Google Inc. (NVIDIA)', 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
       ['Google Inc. (Intel)', 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
       ['Google Inc. (AMD)', 'ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (NVIDIA)', 'ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (NVIDIA)', 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (Intel)', 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (AMD)', 'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
     ],
     screens: [[1920, 1080], [1366, 768], [1536, 864], [1440, 900], [2560, 1440]],
-    cores: [4, 6, 8, 12, 16], mem: [4, 8, 8, 16],
+    cores: [4, 6, 8, 10, 12, 16], mem: [4, 8, 8, 16, 16, 32],
   },
   mac: {
     platform: 'MacIntel',
@@ -475,7 +479,8 @@ const app = express();
 app.use(express.json({ limit: '200mb' }));
 app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
-app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS }));
+const SERVER_VERSION = 3;
+app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
   const os = OS_PRESETS[req.query.os] ? req.query.os : HOST_OS;
@@ -528,12 +533,14 @@ app.post('/api/profiles/randomize', (req, res) => {
   for (const id of idsOf(req)) {
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) continue;
-    const fp = randomFingerprint(list[i].os, list[i].browser);
+    let fp = randomFingerprint(list[i].os, list[i].browser);
+    const sig = (x) => [x.hardwareConcurrency, x.deviceMemory, x.webglRenderer, x.width, x.height].join('|');
+    for (let t = 0; t < 10 && sig(fp) === sig(list[i]); t++) fp = randomFingerprint(list[i].os, list[i].browser); // pastikan benar-benar berubah
     list[i] = { ...list[i], ...fp }; n++;
     if (running.has(id)) live++;
   }
   save(list);
-  res.json({ randomized: n, runningNeedRestart: live });
+  res.json({ randomized: n, runningNeedRestart: live, version: SERVER_VERSION });
 });
 
 app.post('/api/profiles/proxy', (req, res) => {
