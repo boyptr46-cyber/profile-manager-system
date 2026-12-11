@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile Manager</title>
+<style>
+  :root, [data-theme="dark"] { --bg:#0e1118; --bg2:#141925; --card:#171d2b; --line:#252d40; --txt:#e8ecf5; --mut:#8a95ad; --acc:#5b8cff; --acc2:#8a63ff; --ok:#2fc77a; --bad:#ef4f55; --warn:#f5a524; --hover:#1d2538; }
+  [data-theme="light"]  { --bg:#f2f4fa; --bg2:#ffffff; --card:#ffffff; --line:#dde2ee; --txt:#1c2333; --mut:#667089; --acc:#3d6df2; --acc2:#7c4dff; --hover:#eef2fb; }
+  [data-theme="ocean"]  { --bg:#06161f; --bg2:#0a2230; --card:#0d2a3a; --line:#17415a; --txt:#e3f6ff; --mut:#7fb0c7; --acc:#14b8d4; --acc2:#3b82f6; --hover:#113549; }
+  [data-theme="purple"] { --bg:#130d22; --bg2:#1b1230; --card:#21173a; --line:#392a5e; --txt:#f1eaff; --mut:#a594c9; --acc:#a855f7; --acc2:#ec4899; --hover:#2a1d4a; }
+  [data-theme="forest"] { --bg:#0b1511; --bg2:#10201a; --card:#132a21; --line:#20443a; --txt:#e6f7ee; --mut:#86b8a0; --acc:#22c55e; --acc2:#14b8a6; --hover:#18342a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:14px 24px; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  h1 { font-size:19px; margin:0; background:linear-gradient(90deg,var(--acc),var(--acc2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .hdr { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  main { padding:20px 24px; max-width:1300px; margin:auto; }
+  button { background:linear-gradient(135deg,var(--acc),var(--acc2)); color:#fff; border:0; padding:7px 14px; border-radius:8px; cursor:pointer; font-size:13px; font-weight:500; transition:.15s; }
+  button:hover { filter:brightness(1.1); transform:translateY(-1px); }
+  button:disabled { opacity:.45; cursor:default; transform:none; }
+  button.sec { background:transparent; border:1px solid var(--line); color:var(--txt); }
+  button.sec:hover { background:var(--hover); }
+  button.ok { background:var(--ok); } button.bad { background:var(--bad); }
+  select, input, textarea { background:var(--bg); color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; }
+  select:focus, input:focus, textarea:focus { outline:2px solid color-mix(in srgb,var(--acc) 50%,transparent); border-color:var(--acc); }
+  .bulk { display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+  .bulk .cnt { color:var(--mut); margin-right:auto; }
+  .tw { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.15); }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  tr:last-child td { border-bottom:0; }
+  tbody tr:hover { background:var(--hover); }
+  th { color:var(--mut); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.05em; background:var(--bg2); }
+  input[type=checkbox] { width:16px; height:16px; accent-color:var(--acc); padding:0; }
+  td.act { display:flex; gap:6px; flex-wrap:wrap; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--mut); margin-right:6px; }
+  .dot.on { background:var(--ok); box-shadow:0 0 8px var(--ok); } .dot.bad { background:var(--bad); } .dot.wait { background:var(--warn); }
+  .mut { color:var(--mut); font-size:12px; }
+  .tag { display:inline-flex; align-items:center; gap:8px; font-weight:600; }
+  .av { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; color:#fff; font-size:12px; font-weight:700; flex:none; }
+  .chip { display:inline-block; padding:2px 8px; border-radius:20px; background:var(--hover); border:1px solid var(--line); font-size:12px; text-transform:capitalize; }
+  .ipc { cursor:pointer; white-space:nowrap; font-size:12px; } .ipc:hover { text-decoration:underline; }
+  .empty { text-align:center; padding:50px; color:var(--mut); }
+  dialog { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:14px; width:680px; max-width:95vw; max-height:92vh; padding:22px; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  dialog::backdrop { background:rgba(0,0,0,.6); backdrop-filter:blur(3px); }
+  form { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mut); }
+  label.full, .full { grid-column:1/-1; }
+  .row { grid-column:1/-1; display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+  h3 { grid-column:1/-1; margin:10px 0 0; font-size:13px; padding-bottom:6px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
+  .note { grid-column:1/-1; background:var(--hover); border-left:3px solid var(--acc); border-radius:6px; padding:8px 10px; font-size:12px; color:var(--mut); }
+  .ua { grid-column:1/-1; font:12px/1.4 Consolas,monospace; color:var(--mut); word-break:break-all; background:var(--bg); border:1px dashed var(--line); border-radius:8px; padding:8px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧭 Profile Manager</h1>
+  <div class="hdr">
+    <span class="mut" id="verInfo"></span>
+    <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
+    <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
+    <button class="sec" id="backupBtn">⬇ Backup</button>
+    <button class="sec" id="restoreBtn">⬆ Restore</button>
+    <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
+    <select id="themeSel" title="Tema tampilan">
+      <option value="dark">🌙 Dark</option><option value="light">☀️ Light</option><option value="ocean">🌊 Ocean</option>
+      <option value="purple">🔮 Purple</option><option value="forest">🌲 Forest</option>
+    </select>
+    <button id="newBtn">+ Profil baru</button>
+  </div>
+</header>
+<main>
+  <div class="bulk">
+    <span class="cnt" id="selCnt">0 profil dipilih</span>
+    <button class="sec" data-bulk="clone">📑 Clone</button>
+    <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
+    <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
+    <button class="sec" data-bulk="start">▶ Start</button>
+    <button class="sec" data-bulk="stop">■ Stop</button>
+    <button class="sec" data-bulk="del">🗑 Hapus</button>
+  </div>
+  <div class="tw"><table>
+    <thead><tr><th style="width:32px"><input type="checkbox" id="selAll"></th><th>Nama</th><th>Browser</th><th>Proxy</th><th>IP / Negara</th><th>Fingerprint</th><th>Status</th><th></th></tr></thead>
+    <tbody id="list"></tbody>
+  </table></div>
+</main>
+
+<dialog id="dlg">
+  <form id="form">
+    <h3>Umum</h3>
+    <label>Nama (jadi label di jendela browser)<input name="name" required></label>
+    <label>URL awal<input name="startUrl" placeholder="https://browserleaks.com/ip"></label>
+    <label class="full">Catatan<textarea name="notes" rows="2"></textarea></label>
+
+    <h3>Browser &amp; Fingerprint
+      <span style="display:flex;gap:6px;align-items:center">
+        <select name="browser" id="browserSel">
+          <option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="opera">Opera</option>
+        </select>
+        <select name="os" id="osSel"><option value="">OS komputer ini (disarankan)</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option></select>
+        <button type="button" class="sec" id="randBtn">🎲 Acak</button>
+      </span>
+    </h3>
+    <div id="osNote" class="note" style="display:none;border-color:var(--warn)"></div>
+    <div class="ua" id="uaPrev"></div>
+    <input type="hidden" name="seed"><input type="hidden" name="userAgent"><input type="hidden" name="platform">
+    <label>Resolusi (W x H)
+      <span style="display:flex;gap:6px"><input name="width" type="number" style="width:50%"><input name="height" type="number" style="width:50%"></span>
+    </label>
+    <label>CPU cores<input name="hardwareConcurrency" type="number"></label>
+    <label>RAM (GB)<input name="deviceMemory" type="number"></label>
+    <label>WebGL vendor<input name="webglVendor"></label>
+    <label>WebGL renderer<input name="webglRenderer"></label>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="canvasNoise" type="checkbox" checked> Canvas noise</label>
+    <label>WebRTC
+      <select name="webrtcMode">
+        <option value="proxy">Lewat proxy (aman, disarankan)</option>
+        <option value="block">Matikan WebRTC</option>
+        <option value="real">Biarkan (IP asli bisa bocor)</option>
+      </select>
+    </label>
+    <div class="note">📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> (proxy, atau IP asli bila Direct). Dideteksi setiap profil di-Start.</div>
+
+    <h3>Koneksi</h3>
+    <label>Mode
+      <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
+    </label>
+    <label id="proxyBox">Proxy (satu kolom)
+      <input id="proxyLine" autocomplete="off" placeholder="ip:port:user:password   (socks5:// di depan untuk SOCKS5)">
+    </label>
+    <div class="full" style="display:flex;gap:10px;align-items:center">
+      <button type="button" class="sec" id="checkProxyBtn">🔍 Cek koneksi</button>
+      <span id="proxyResult" class="mut"></span>
+    </div>
+
+    <h3>Cookies</h3>
+    <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
+      <input name="saveCookies" type="checkbox" checked style="margin-top:3px">
+      <span>Simpan cookies profil ini otomatis<div class="mut">Disimpan tiap 10 detik &amp; saat Stop, dipulihkan saat Start.</div></span>
+    </label>
+    <div class="full" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span id="ckInfo" class="mut" style="margin-right:auto">Simpan profil dulu untuk mengelola cookies.</span>
+      <button type="button" class="sec" id="ckExport">⬇ Export</button>
+      <button type="button" class="sec" id="ckImport">⬆ Import</button>
+      <button type="button" class="sec" id="ckClear">🗑 Hapus</button>
+      <select id="ckCopyTo" style="max-width:160px"><option value="">Salin ke profil…</option></select>
+      <button type="button" class="sec" id="ckCopy">📋 Salin</button>
+      <input type="file" id="ckFile" accept=".json,.txt,application/json,text/plain" style="display:none">
+    </div>
+    <div class="row"><button type="button" class="sec" id="cancel">Batal</button><button type="submit">Simpan</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgProxy" style="width:540px">
+  <form id="pxForm" onsubmit="return false">
+    <h3 id="pxTitle">Set proxy</h3>
+    <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
+    <label class="full" id="pxBox">Daftar proxy, satu per baris (<code>ip:port:user:password</code>)
+      <textarea id="pxText" rows="8" placeholder="1.2.3.4:8080:user:pass&#10;socks5://5.6.7.8:1080:user:pass"></textarea>
+    </label>
+    <div class="note">1 proxy → dipakai semua profil terpilih. Beberapa proxy → dibagi berurutan ke profil terpilih (berulang jika kurang).</div>
+    <div class="row"><button type="button" class="sec" id="pxCancel">Batal</button><button type="button" id="pxOk">Terapkan</button></div>
+  </form>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const api = (url, method = 'GET', body) =>
+  fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText); return r.status === 204 ? null : r.json(); });
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+let profiles = [], editing = null, hostOs = null;
+const selected = new Set();
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome' };
+
+// ---- Tema ----
+const themeSel = $('#themeSel');
+themeSel.value = localStorage.getItem('pm-theme') || 'dark';
+document.documentElement.dataset.theme = themeSel.value;
+themeSel.onchange = () => { document.documentElement.dataset.theme = themeSel.value; localStorage.setItem('pm-theme', themeSel.value); };
+
+// ---- Daftar profil ----
+const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera' };
+let vers = null;
+const brVer = (b) => vers ? (vers[b === 'brave' ? 'chrome' : b] || '') : '';
+
+async function refresh() {
+  profiles = await api('/api/profiles');
+  for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
+  const tb = $('#list');
+  if (!profiles.length) tb.innerHTML = '<tr><td colspan="8" class="empty">Belum ada profil.</td></tr>';
+  else tb.innerHTML = profiles.map((p) => `
+    <tr>
+      <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
+      <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
+        <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
+      <td class="mut">${p.proxyServer ? esc(p.proxyServer.replace(/^http:\/\//, '')) : 'Direct'}</td>
+      <td id="ip-${p.id}">${ipCell(p)}</td>
+      <td class="mut">${esc(osLabel(p))} · ${p.width}x${p.height}<br>${p.lastGeo ? `📍 ${esc(p.lastGeo.city || '')} ${esc(p.lastGeo.country || '')} · ${esc(p.lastGeo.timezone || '')} · ${esc(p.lastGeo.locale || '')}` : '📍 ikut IP'}</td>
+      <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}</td>
+      <td class="act">
+        ${p.running ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+        <button class="sec" onclick="edit('${p.id}')">Edit</button>
+      </td>
+    </tr>`).join('');
+  updateSel();
+}
+const osLabel = (p) => ({ Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux' }[p.platform] || p.platform || 'default');
+
+function toggleSel(id, on) { on ? selected.add(id) : selected.delete(id); updateSel(); }
+function updateSel() {
+  $('#selCnt').textContent = `${selected.size} profil dipilih`;
+  $('#selAll').checked = profiles.length > 0 && selected.size === profiles.length;
+  document.querySelectorAll('[data-bulk]').forEach((b) => { b.disabled = !selected.size; });
+}
+$('#selAll').onchange = (e) => { selected.clear(); if (e.target.checked) profiles.forEach((p) => selected.add(p.id)); refresh(); };
+
+async function act(id, a) { try { await api(`/api/profiles/${id}/${a}`, 'POST'); } catch (e) { alert(e.message); } refresh(); }
+
+// ---- Aksi massal ----
+document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => {
+  const ids = [...selected], kind = b.dataset.bulk;
+  if (!ids.length) return;
+  try {
+    if (kind === 'clone') {
+      const r = await api('/api/profiles/clone', 'POST', { ids });
+      alert(`${r.cloned} profil di-clone (pengaturan, cookies & data browser disalin).`);
+      selected.clear();
+    } else if (kind === 'rand') {
+      if (!confirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
+      const r = await api('/api/profiles/randomize', 'POST', { ids });
+      alert(`${r.randomized} profil diacak.` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
+    } else if (kind === 'proxy') { openProxyDlg(); return; }
+    else if (kind === 'start' || kind === 'stop') {
+      for (const id of ids) { const p = profiles.find((x) => x.id === id); if (p && p.running === (kind === 'stop')) await api(`/api/profiles/${id}/${kind}`, 'POST').catch((e) => alert(`${p.name}: ${e.message}`)); }
+    } else if (kind === 'del') {
+      if (!confirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
+      for (const id of ids) await api(`/api/profiles/${id}`, 'DELETE');
+      selected.clear();
+    }
+  } catch (e) { alert(e.message); }
+  refresh();
+});
+
+// ---- Proxy: satu kolom ip:port:user:password ----
+// Menerima: host:port | host:port:user:pass | user:pass@host:port | scheme://...
+function parseProxy(raw) {
+  raw = (raw || '').trim();
+  if (!raw) return null;
+  let scheme = 'http', user = '', pass = '', rest = raw;
+  const m = raw.match(/^([a-z0-9]+):\/\/(.*)$/i);
+  if (m) { scheme = m[1].toLowerCase(); rest = m[2]; }
+  if (rest.includes('@')) {
+    const i = rest.lastIndexOf('@'), cred = rest.slice(0, i); rest = rest.slice(i + 1);
+    const j = cred.indexOf(':');
+    user = decodeURIComponent(j < 0 ? cred : cred.slice(0, j)); pass = j < 0 ? '' : decodeURIComponent(cred.slice(j + 1));
+  } else {
+    const parts = rest.split(':');
+    if (parts.length >= 4) { rest = parts[0] + ':' + parts[1]; user = parts[2]; pass = parts.slice(3).join(':'); }
+  }
+  rest = rest.replace(/\/+$/, '');
+  if (!/^[^:\s\/]+:\d{1,5}$/.test(rest)) throw new Error('Format proxy tidak valid: ' + raw + '\nContoh: 1.2.3.4:8080:user:password');
+  if (scheme === 'socks') scheme = 'socks5';
+  if (!['http', 'https', 'socks5'].includes(scheme)) throw new Error('Tipe proxy harus http, https, atau socks5');
+  return { proxyServer: `${scheme}://${rest}`, proxyUsername: user, proxyPassword: pass };
+}
+function formatProxy(p) {
+  if (!p.proxyServer) return '';
+  const m = p.proxyServer.match(/^([a-z0-9]+):\/\/(.*)$/i);
+  const scheme = m ? m[1] : 'http', hp = m ? m[2] : p.proxyServer;
+  return (scheme === 'http' ? '' : scheme + '://') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.proxyPassword || ''}` : '');
+}
+function readProxy() { return $('#proxyMode').value === 'direct' ? null : parseProxy($('#proxyLine').value); }
+function syncMode() { $('#proxyBox').style.display = $('#proxyMode').value === 'direct' ? 'none' : ''; $('#checkProxyBtn').textContent = $('#proxyMode').value === 'direct' ? '🔍 Cek IP asli' : '🔍 Cek proxy'; $('#proxyResult').textContent = ''; }
+$('#proxyMode').onchange = syncMode;
+
+function showResult(r) {
+  const el = $('#proxyResult');
+  el.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
+  el.textContent = r.ok ? `✅ OK · IP ${r.ip} · ${r.city || '?'}, ${r.country || '?'} · ${r.timezone || ''} · ${r.ms} ms` : `❌ ${r.error}`;
+}
+const runProxyCheck = (px) => api('/api/proxy/check', 'POST', px || { direct: true });
+$('#checkProxyBtn').onclick = async () => {
+  const btn = $('#checkProxyBtn'), el = $('#proxyResult');
+  let px;
+  try { px = readProxy(); } catch (e) { el.style.color = 'var(--bad)'; el.textContent = '❌ ' + e.message; return; }
+  if (!px && $('#proxyMode').value === 'proxy') { el.style.color = 'var(--bad)'; el.textContent = 'Isi proxy dulu'; return; }
+  btn.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa…';
+  try { showResult(await runProxyCheck(px)); } catch (e) { showResult({ ok: false, error: e.message }); }
+  btn.disabled = false;
+};
+
+// Dialog proxy massal
+function openProxyDlg() { $('#pxTitle').textContent = `Set proxy untuk ${selected.size} profil`; $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxBox').style.display = ''; $('#dlgProxy').showModal(); }
+$('#pxDirect').onchange = (e) => { $('#pxBox').style.display = e.target.checked ? 'none' : ''; };
+$('#pxCancel').onclick = () => $('#dlgProxy').close();
+$('#pxOk').onclick = async () => {
+  try {
+    const direct = $('#pxDirect').checked;
+    const proxies = direct ? [] : $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(parseProxy);
+    const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct, proxies });
+    $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (${direct ? 'Direct' : 'proxy diterapkan'}).`); refresh();
+  } catch (e) { alert(e.message); }
+};
+
+// ---- IP / Negara ----
+const flag = (cc) => cc && /^[A-Z]{2}$/i.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '🌐';
+const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s} dtk lalu` : s < 3600 ? `${Math.round(s / 60)} mnt lalu` : `${Math.round(s / 3600)} jam lalu`; };
+const checking = new Set();
+function ipCell(p) {
+  const c = p.lastCheck;
+  if (checking.has(p.id)) return '<span class="ipc mut"><span class="dot wait"></span>Memeriksa…</span>';
+  if (!c) return `<span class="ipc mut" onclick="checkIp('${p.id}')" title="Klik untuk cek"><span class="dot"></span>Belum dicek</span>`;
+  const tip = `Dicek ${ago(c.at)} · klik untuk cek ulang`;
+  if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${tip}"><span class="dot bad"></span>MATI</span><div class="mut" style="font-size:11px">${esc((c.error || '').replace(/^Gagal mendeteksi lokasi IP \(cek proxy\): /, '').replace(/^apiRequestContext\.\w+: /, '').replace(/connect ECONNREFUSED.*/, 'proxy menolak koneksi').replace(/Timeout.*exceeded.*/i, 'timeout').slice(0, 40))}</div>`;
+  return `<span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(c.country)} ${esc(c.country || '?')} · ${esc(c.ip || '')}</span>
+    <div class="mut" style="font-size:11px">${esc(c.city || '')} · ${c.ms} ms${c.direct ? ' · direct' : ''}</div>`;
+}
+async function checkIp(id) {
+  if (checking.has(id)) return;
+  checking.add(id); const cell = $('#ip-' + id); const p = profiles.find((x) => x.id === id);
+  if (cell && p) cell.innerHTML = ipCell(p);
+  try { const r = await api(`/api/profiles/${id}/check`, 'POST'); if (p) p.lastCheck = r; }
+  catch (e) { if (p) p.lastCheck = { ok: false, error: e.message, at: new Date().toISOString() }; }
+  checking.delete(id);
+  const c2 = $('#ip-' + id); if (c2 && p) c2.innerHTML = ipCell(p);
+}
+async function checkAll() {
+  const btn = $('#checkAllBtn'); btn.disabled = true;
+  const queue = profiles.map((p) => p.id);
+  const worker = async () => { while (queue.length) await checkIp(queue.shift()); };
+  await Promise.all([worker(), worker(), worker()]);
+  btn.disabled = false;
+}
+$('#checkAllBtn').onclick = checkAll;
+
+// ---- Versi browser ----
+function showVers() {
+  $('#verInfo').textContent = vers ? `Chrome ${vers.chrome} · Edge ${vers.edge} · Opera ${vers.opera}${vers.full && vers.full.updatedAt ? ' · update ' + ago(vers.full.updatedAt) : ''}` : '';
+}
+async function loadVers() { try { vers = await api('/api/versions'); hostOs = vers.hostOs; showVers(); } catch (e) {} }
+$('#updBtn').onclick = async () => {
+  const b = $('#updBtn'); b.disabled = true; b.textContent = '⟳ Mengunduh…';
+  try { vers = await api('/api/versions/update', 'POST'); showVers(); await refresh(); alert('Versi browser diperbarui. User-Agent terbaru dipakai saat profil di-Start berikutnya.'); }
+  catch (e) { alert(e.message); }
+  b.disabled = false; b.textContent = '⟳ Update browser';
+};
+
+// ---- Backup / Restore ----
+$('#backupBtn').onclick = () => { location.href = '/api/backup'; };
+$('#restoreBtn').onclick = () => $('#restoreFile').click();
+$('#restoreFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); } catch (err) { alert('File bukan JSON yang valid'); return; }
+  if (data.app !== 'profile-manager') { alert('Ini bukan file backup Profile Manager'); return; }
+  const n = (data.profiles || []).length, ck = Object.keys(data.cookies || {}).length;
+  if (!confirm(`Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil dengan ID sama akan ditimpa.`)) return;
+  try {
+    const r = await api('/api/backup', 'POST', data);
+    alert(`Restore selesai: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati` : ''}.`);
+    await refresh();
+  } catch (err) { alert('Restore gagal: ' + err.message); }
+};
+
+// ---- Cookies ----
+function fillCopyTargets() {
+  $('#ckCopyTo').innerHTML = '<option value="">Salin ke profil…</option><option value="*">Semua profil lain</option>' +
+    profiles.filter((x) => x.id !== editing).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+}
+$('#ckCopy').onclick = async () => {
+  const v = $('#ckCopyTo').value;
+  if (!v) { alert('Pilih profil tujuan'); return; }
+  const to = v === '*' ? profiles.filter((x) => x.id !== editing).map((x) => x.id) : [v];
+  try { const r = await api(`/api/profiles/${editing}/cookies/copy`, 'POST', { to }); alert(`${r.copied} cookie disalin ke ${r.targets} profil.`); await refresh(); }
+  catch (err) { alert('Gagal menyalin: ' + err.message); }
+};
+function updateCookiePanel() {
+  const p = profiles.find((x) => x.id === editing), on = !!p;
+  ['#ckExport', '#ckImport', '#ckClear', '#ckCopy', '#ckCopyTo'].forEach((q) => { $(q).disabled = !on; });
+  if (on) fillCopyTargets();
+  $('#ckInfo').textContent = on ? `🍪 ${p.cookieCount || 0} cookie tersimpan${p.running ? ' (profil sedang berjalan)' : ''}` : 'Simpan profil dulu untuk mengelola cookies.';
+}
+$('#ckExport').onclick = () => { location.href = `/api/profiles/${editing}/cookies`; };
+$('#ckImport').onclick = () => $('#ckFile').click();
+$('#ckFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: await f.text() });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error);
+    await refresh(); updateCookiePanel(); alert(`${j.imported} cookie diimpor (total ${j.total}).`);
+  } catch (err) { alert('Gagal import: ' + err.message); }
+};
+$('#ckClear').onclick = async () => { if (!confirm('Hapus semua cookies profil ini?')) return; await api(`/api/profiles/${editing}/cookies`, 'DELETE'); await refresh(); updateCookiePanel(); };
+
+// ---- Form profil ----
+const OS_NAME = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
+function updateOsNote() {
+  const v = $('#osSel').value, n = $('#osNote');
+  if (v && hostOs && v !== hostOs) { n.style.display = 'block'; n.textContent = `⚠ Komputer ini ${OS_NAME[hostOs]}, tapi kamu memilih ${OS_NAME[v]}. Font & Client Hints asli tidak cocok sehingga mudah terdeteksi. Disarankan pakai OS komputer ini.`; }
+  else n.style.display = 'none';
+}
+function showUA() { $('#uaPrev').textContent = 'User-Agent: ' + ($('#form').elements.userAgent.value || '(default Chromium)'); }
+async function refreshUA() {
+  const f = $('#form').elements;
+  try { const r = await api(`/api/ua?browser=${f.browser.value}&os=${f.os.value}`); f.userAgent.value = r.userAgent; f.platform.value = r.platform; } catch (e) {}
+  showUA();
+}
+$('#browserSel').onchange = refreshUA;
+$('#osSel').onchange = () => { updateOsNote(); randomize(); };
+
+function fill(p) {
+  for (const el of $('#form').elements) {
+    if (!el.name || !(el.name in p)) continue;
+    if (el.type === 'checkbox') el.checked = !!p[el.name]; else el.value = p[el.name] ?? '';
+  }
+  showUA();
+}
+async function randomize() {
+  const f = $('#form').elements;
+  try { fill(await api(`/api/random?os=${f.os.value}&browser=${f.browser.value}`)); updateOsNote(); }
+  catch (e) { alert('Gagal mengacak fingerprint: ' + e.message + '\nPastikan server.js versi terbaru.'); }
+}
+$('#randBtn').onclick = randomize;
+
+async function edit(id) {
+  editing = id;
+  $('#form').reset();
+  $('#proxyResult').textContent = '';
+  if (id) {
+    const p = profiles.find((x) => x.id === id);
+    for (const el of $('#form').elements) {
+      if (!el.name) continue;
+      const v = p[el.name] ?? DEFAULTS[el.name];
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
+    }
+    $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
+    $('#proxyLine').value = formatProxy(p);
+    syncMode(); showUA(); updateOsNote();
+  } else {
+    $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; syncMode();
+    fill({ width: 1366, height: 768 });
+    $('#dlg').showModal(); updateCookiePanel();
+    await randomize();
+    return;
+  }
+  $('#dlg').showModal(); updateCookiePanel();
+}
+$('#newBtn').onclick = () => edit(null);
+$('#cancel').onclick = () => $('#dlg').close();
+$('#form').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = {};
+  for (const el of e.target.elements) {
+    if (!el.name) continue;
+    body[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' && el.value ? Number(el.value) : el.value;
+  }
+  body.autoGeo = true;
+  let px;
+  try { px = readProxy(); if (!px && $('#proxyMode').value === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct'); }
+  catch (err) { alert(err.message); return; }
+  if (px) {
+    Object.assign(body, px);
+    const save = e.target.querySelector('button[type=submit]'), el = $('#proxyResult');
+    save.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa proxy…';
+    let r;
+    try { r = await runProxyCheck(px); } catch (err) { r = { ok: false, error: err.message }; }
+    showResult(r); save.disabled = false;
+    if (!r.ok && !confirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
+  } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; }
+  await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
+  $('#dlg').close(); refresh();
+};
+
+loadVers().then(refresh).then(() => { if (profiles.length) checkAll(); });
+setInterval(refresh, 4000);
+setInterval(() => profiles.length && checkAll(), 5 * 60 * 1000);
+<script>
+<script src="ext.js"></script>
+</body>
+</html>

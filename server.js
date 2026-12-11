@@ -1,0 +1,719 @@
+const express = require('express');
+const { chromium, request } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const ProxyChain = require('proxy-chain');
+
+const PORT = process.env.PORT || 3000;
+const HEADLESS = process.env.HEADLESS === '1';
+const DATA_DIR = path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'profiles.json');
+const PROFILES_DIR = path.join(DATA_DIR, 'profiles');
+fs.mkdirSync(PROFILES_DIR, { recursive: true });
+
+const load = () => (fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : []);
+const save = (list) => fs.writeFileSync(DB_FILE, JSON.stringify(list, null, 2));
+
+const running = new Map(); // id -> BrowserContext
+
+const FIELDS = [
+  'name', 'notes', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
+  'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
+  'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
+  'browser', 'os',
+];
+
+const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
+
+// Script injected into every page/frame of the profile to apply the basic fingerprint.
+function fingerprintScript(p) {
+  return `(() => {
+    const def = (o, k, v) => { try { Object.defineProperty(o, k, { get: () => v, configurable: true }); } catch (e) {} };
+    ${p.platform ? `def(Navigator.prototype, 'platform', ${JSON.stringify(p.platform)});` : ''}
+    ${p.hardwareConcurrency ? `def(Navigator.prototype, 'hardwareConcurrency', ${Number(p.hardwareConcurrency)});` : ''}
+    ${p.deviceMemory ? `def(Navigator.prototype, 'deviceMemory', ${Number(p.deviceMemory)});` : ''}
+    def(Navigator.prototype, 'webdriver', false);
+    ${p.name ? `
+    if (window === window.top) {
+      const pre = ${JSON.stringify('[' + p.name + '] ')};
+      const fix = () => { const t = document.title || ''; if (!t.startsWith(pre)) document.title = pre + t; };
+      const go = () => { fix(); new MutationObserver(fix).observe(document.head || document.documentElement, { subtree: true, childList: true, characterData: true }); };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+    }` : ''}
+    ${p.locale ? `def(Navigator.prototype, 'languages', [${JSON.stringify(p.locale)}, ${JSON.stringify(p.locale.split('-')[0])}]);` : ''}
+
+    ${p.webglVendor || p.webglRenderer ? `
+    const patchGL = (proto) => {
+      const orig = proto.getParameter;
+      proto.getParameter = function (param) {
+        if (param === 37445) return ${JSON.stringify(p.webglVendor || '')} || orig.call(this, param);
+        if (param === 37446) return ${JSON.stringify(p.webglRenderer || '')} || orig.call(this, param);
+        return orig.call(this, param);
+      };
+    };
+    patchGL(WebGLRenderingContext.prototype);
+    if (window.WebGL2RenderingContext) patchGL(WebGL2RenderingContext.prototype);` : ''}
+
+    ${p.canvasNoise ? `
+    const seed = ${Number(p.seed) || 1};
+    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = function (...a) {
+      try {
+        const ctx = this.getContext('2d');
+        if (ctx && this.width && this.height) {
+          const img = ctx.getImageData(0, 0, 1, 1);
+          img.data[0] = (img.data[0] + seed) % 256;
+          ctx.putImageData(img, 0, 0);
+        }
+      } catch (e) {}
+      return origToDataURL.apply(this, a);
+    };` : ''}
+  })();`;
+}
+
+// ---------- Geo detection by (proxy) IP ----------
+const COUNTRY_LOCALE = {
+  US: 'en-US', GB: 'en-GB', CA: 'en-CA', AU: 'en-AU', NZ: 'en-NZ', IE: 'en-IE', IN: 'en-IN', SG: 'en-SG', ZA: 'en-ZA', PH: 'en-PH',
+  ID: 'id-ID', MY: 'ms-MY', TH: 'th-TH', VN: 'vi-VN', JP: 'ja-JP', KR: 'ko-KR', CN: 'zh-CN', TW: 'zh-TW', HK: 'zh-HK',
+  DE: 'de-DE', AT: 'de-AT', CH: 'de-CH', FR: 'fr-FR', BE: 'nl-BE', NL: 'nl-NL', ES: 'es-ES', MX: 'es-MX', AR: 'es-AR', CO: 'es-CO', CL: 'es-CL', PE: 'es-PE',
+  IT: 'it-IT', PT: 'pt-PT', BR: 'pt-BR', RU: 'ru-RU', UA: 'uk-UA', PL: 'pl-PL', CZ: 'cs-CZ', RO: 'ro-RO', HU: 'hu-HU', GR: 'el-GR',
+  SE: 'sv-SE', NO: 'nb-NO', DK: 'da-DK', FI: 'fi-FI', TR: 'tr-TR', SA: 'ar-SA', AE: 'ar-AE', EG: 'ar-EG', IL: 'he-IL', PK: 'ur-PK', BD: 'bn-BD',
+};
+
+// ---------- Proxy (HTTP / HTTPS / SOCKS5) ----------
+// Mengembalikan konfigurasi proxy yang siap dipakai Playwright.
+// Chromium TIDAK mendukung SOCKS5 dengan username/password, jadi untuk kasus itu
+// kita buat penerus HTTP lokal (proxy-chain) yang meneruskan ke SOCKS5 tersebut.
+async function resolveProxy(p) {
+  if (!p.proxyServer) return { proxy: undefined, cleanup: async () => {} };
+  const u = new URL(p.proxyServer.includes('://') ? p.proxyServer : 'http://' + p.proxyServer);
+  const scheme = u.protocol.replace(':', '').toLowerCase();
+  if (!['http', 'https', 'socks5', 'socks5h', 'socks4', 'socks'].includes(scheme)) {
+    throw new Error(`Tipe proxy "${scheme}" tidak didukung (pakai http, https, atau socks5)`);
+  }
+  if (!u.hostname || !u.port) throw new Error('Proxy harus berformat host:port');
+  const user = p.proxyUsername || decodeURIComponent(u.username || '');
+  const pass = p.proxyPassword || decodeURIComponent(u.password || '');
+  const isSocks = scheme.startsWith('socks');
+  const normScheme = scheme === 'socks' ? 'socks5' : scheme;
+
+  if (isSocks && user) {
+    const upstream = `${normScheme}://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${u.hostname}:${u.port}`;
+    const local = await ProxyChain.anonymizeProxy(upstream);
+    return { proxy: { server: local }, cleanup: () => ProxyChain.closeAnonymizedProxy(local, true).catch(() => {}) };
+  }
+  const proxy = { server: `${normScheme}://${u.hostname}:${u.port}` };
+  if (user) { proxy.username = user; proxy.password = pass; }
+  return { proxy, cleanup: async () => {} };
+}
+
+async function detectGeo(proxy, hasProxy) {
+  const api = await request.newContext({ proxy, timeout: 12000 });
+  // GET + parse JSON dengan pesan error yang bisa dipahami
+  const getJson = async (url) => {
+    const r = await api.get(url);
+    if (r.status() === 407) throw new Error('Proxy menolak login: username/password salah (407)');
+    const text = await r.text();
+    try { return JSON.parse(text); } catch (e) {
+      throw new Error(hasProxy
+        ? `Proxy memberi respons tidak valid (HTTP ${r.status()}); kemungkinan username/password salah atau proxy mati`
+        : `Respons tidak valid (HTTP ${r.status()})`);
+    }
+  };
+  try {
+    const sources = [
+      async () => {
+        const j = await getJson('https://ipwho.is/');
+        if (!j.success) throw new Error(j.message || 'ipwho.is gagal');
+        return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude, lon: j.longitude, timezone: j.timezone && j.timezone.id };
+      },
+      async () => {
+        const j = await getJson('http://ip-api.com/json/?fields=status,message,query,countryCode,city,lat,lon,timezone');
+        if (j.status !== 'success') throw new Error(j.message || 'ip-api gagal');
+        return { ip: j.query, country: j.countryCode, city: j.city, lat: j.lat, lon: j.lon, timezone: j.timezone };
+      },
+    ];
+    const errs = [];
+    for (const s of sources) {
+      try { return await s(); } catch (e) { errs.push(String(e.message).split('\n')[0]); }
+    }
+    // Pesan paling spesifik (mis. 407) didahulukan
+    const best = errs.find((m) => /407|username|ECONNREFUSED|timeout|Timeout/i.test(m)) || errs[0];
+    throw new Error('Gagal mendeteksi lokasi IP' + (hasProxy ? ' (cek proxy)' : '') + ': ' + best);
+  } finally {
+    await api.dispose();
+  }
+}
+
+// Cek proxy: kembalikan IP keluar, lokasi, dan latensi (ms).
+async function checkProxy(p) {
+  const t0 = Date.now();
+  const { proxy, cleanup } = await resolveProxy(p);
+  try {
+    const geo = await detectGeo(proxy, !!p.proxyServer);
+    return { ok: true, ms: Date.now() - t0, ...geo };
+  } finally {
+    await cleanup();
+  }
+}
+
+// ---------- Cookies per profil (cadangan di luar folder Chromium) ----------
+// Folder profil Chromium sudah menyimpan cookie "persisten", tapi cookie sesi (tanpa tanggal kedaluwarsa)
+// hilang saat browser ditutup. Kita simpan semuanya ke data/cookies/<id>.json dan pulihkan saat Start.
+const COOKIES_DIR = path.join(DATA_DIR, 'cookies');
+fs.mkdirSync(COOKIES_DIR, { recursive: true });
+const cookieFile = (id) => path.join(COOKIES_DIR, `${id}.json`);
+const readCookies = (id) => { try { return JSON.parse(fs.readFileSync(cookieFile(id), 'utf8')); } catch (e) { return []; } };
+const writeCookies = (id, list) => fs.writeFileSync(cookieFile(id), JSON.stringify(list, null, 2));
+const cookieKey = (c) => `${c.name}|${(c.domain || c.url || '').replace(/^\./, '')}|${c.path || '/'}`;
+
+function parseNetscape(text) {
+  return text.split(/\r?\n/).map((l) => l.trim())
+    .filter((l) => l && (!l.startsWith('#') || l.startsWith('#HttpOnly_')))
+    .map((l) => {
+      let httpOnly = false;
+      if (l.startsWith('#HttpOnly_')) { httpOnly = true; l = l.slice(10); }
+      const f = l.split('\t');
+      if (f.length < 7) return null;
+      return { domain: f[0], path: f[2], secure: f[3].toUpperCase() === 'TRUE', expires: Number(f[4]), name: f[5], value: f.slice(6).join('\t'), httpOnly };
+    }).filter(Boolean);
+}
+
+// Terima: array JSON (Playwright / ekstensi EditThisCookie / Cookie-Editor), storageState {cookies:[]}, atau cookies.txt (Netscape).
+function normalizeCookies(input) {
+  let arr = input;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch (e) { arr = parseNetscape(arr); } }
+  if (arr && !Array.isArray(arr) && Array.isArray(arr.cookies)) arr = arr.cookies;
+  if (!Array.isArray(arr)) throw new Error('Format cookie tidak dikenali (pakai JSON atau cookies.txt Netscape)');
+  const out = [];
+  for (const c of arr) {
+    if (!c || !c.name || c.value === undefined || c.value === null || !(c.domain || c.url)) continue;
+    const o = { name: String(c.name), value: String(c.value), path: c.path || '/' };
+    if (c.domain) o.domain = c.domain; else o.url = c.url;
+    const exp = c.expires ?? c.expirationDate ?? c.expiry;
+    o.expires = exp && Number(exp) > 0 ? Math.floor(Number(exp)) : -1;
+    o.httpOnly = !!c.httpOnly;
+    o.secure = !!c.secure;
+    const ss = String(c.sameSite || '').toLowerCase();
+    if (ss === 'strict') o.sameSite = 'Strict';
+    else if (ss === 'lax') o.sameSite = 'Lax';
+    else if ((ss === 'none' || ss === 'no_restriction') && o.secure) o.sameSite = 'None';
+    out.push(o);
+  }
+  if (!out.length) throw new Error('Tidak ada cookie valid di file itu');
+  return out;
+}
+
+async function saveCookiesNow(id) {
+  const ctx = running.get(id);
+  if (!ctx || ctx.saveCookies === false) return;
+  try { writeCookies(id, await ctx.cookies()); } catch (e) { /* konteks sedang menutup */ }
+}
+
+// ---------- WebRTC ----------
+// 'proxy' (default): paksa semua trafik WebRTC lewat proxy -> IP asli & IP lokal tidak bocor.
+// 'block'          : matikan API WebRTC sepenuhnya (RTCPeerConnection tidak ada).
+// 'real'           : biarkan apa adanya (IP asli bisa bocor lewat STUN).
+const WEBRTC_FLAGS = ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp'];
+const webrtcBlockScript = () => `(() => {
+  for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    try { Object.defineProperty(window, n, { value: undefined, configurable: true, writable: true }); } catch (e) {}
+  }
+})();`;
+
+async function launch(profile) {
+  if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
+  const eff = { ...profile };
+  const { proxy, cleanup } = await resolveProxy(profile);
+  let ctx;
+  try {
+    let geo = null;
+    // GPS, timezone & bahasa SELALU mengikuti IP (proxy, atau IP asli bila direct).
+    // Sengaja gagal (bukan diam-diam fallback) agar tidak membuka profil dengan lokasi yang tidak cocok dengan IP.
+    geo = await detectGeo(proxy, !!profile.proxyServer);
+    if (geo.timezone) eff.timezone = geo.timezone;
+    eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
+    // User-Agent dibangun ulang dari versi browser terbaru setiap Start.
+    let uaMeta = null;
+    if (profile.browser) {
+      const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
+      const b = buildUA(profile.browser, osKey);
+      eff.userAgent = b.userAgent; eff.platform = OS_PRESETS[osKey].platform; uaMeta = b.meta;
+    }
+    const opts = {
+      headless: HEADLESS,
+      viewport: { width: Number(eff.width) || 1366, height: Number(eff.height) || 768 },
+      args: ['--disable-blink-features=AutomationControlled'],
+    };
+    if (eff.userAgent) opts.userAgent = eff.userAgent;
+    if (eff.locale) opts.locale = eff.locale;
+    if (eff.timezone) opts.timezoneId = eff.timezone;
+    if (geo && geo.lat != null && geo.lon != null) {
+      opts.geolocation = { latitude: Number(geo.lat), longitude: Number(geo.lon), accuracy: 50 };
+      opts.permissions = ['geolocation'];
+    }
+    const wmode = eff.webrtcMode || 'proxy';
+    if (proxy) {
+      opts.proxy = proxy;
+      if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS); // cegah WebRTC membocorkan IP asli di luar proxy
+    }
+	const extArgs = extensionArgs(profile);
+    if (extArgs) { opts.args.push(...extArgs); opts.ignoreDefaultArgs = ['--disable-extensions']; }
+    ctx = await chromium.launchPersistentContext(path.join(PROFILES_DIR, profile.id), opts);
+    await ctx.addInitScript(fingerprintScript(eff));
+    if (wmode === 'block') await ctx.addInitScript(webrtcBlockScript());
+    ctx.geo = geo && { ...geo, locale: eff.locale };
+    if (uaMeta) {
+      const lang = eff.locale.split('-')[0];
+      const applyUA = async (pg) => {
+        try {
+          const s = await ctx.newCDPSession(pg);
+          await s.send('Emulation.setUserAgentOverride', { userAgent: eff.userAgent, acceptLanguage: `${eff.locale},${lang};q=0.9`, platform: eff.platform, userAgentMetadata: uaMeta });
+        } catch (e) {}
+      };
+      ctx.pages().forEach(applyUA);
+      ctx.on('page', applyUA);
+    }
+    ctx.saveCookies = profile.saveCookies !== false;
+    if (ctx.saveCookies) {
+      const saved = readCookies(profile.id).filter((c) => !(c.expires > 0 && c.expires < Date.now() / 1000));
+      if (saved.length) {
+        try { await ctx.addCookies(saved); }
+        catch (e) { for (const c of saved) await ctx.addCookies([c]).catch(() => {}); }
+      }
+    }
+  } catch (e) {
+    await cleanup();
+    throw e;
+  }
+  running.set(profile.id, ctx);
+  if (ctx.saveCookies) {
+    const timer = setInterval(() => saveCookiesNow(profile.id), 10000);
+    const onPage = (pg) => pg.on('close', () => saveCookiesNow(profile.id));
+    ctx.pages().forEach(onPage);
+    ctx.on('page', onPage);
+    ctx.on('close', () => clearInterval(timer));
+  }
+  ctx.on('close', () => { running.delete(profile.id); cleanup(); });
+  const page = ctx.pages()[0] || (await ctx.newPage());
+  if (profile.startUrl) page.goto(profile.startUrl).catch(() => {});
+  return ctx;
+}
+
+// ---------- Random fingerprint generator ----------
+const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+function chromeMajor() {
+  try {
+    const dir = path.dirname(require.resolve('playwright-core/package.json'));
+    const b = JSON.parse(fs.readFileSync(path.join(dir, 'browsers.json'), 'utf8')).browsers.find((x) => x.name === 'chromium');
+    return b.browserVersion.split('.')[0];
+  } catch (e) { return '120'; }
+}
+
+// ---------- Versi browser terbaru + pembuat User-Agent ----------
+const BROWSERS = ['chrome', 'edge', 'brave', 'opera'];
+const VERS_FILE = path.join(DATA_DIR, 'versions.json');
+let versions = null;
+try { versions = JSON.parse(fs.readFileSync(VERS_FILE, 'utf8')); } catch (e) {}
+function currentMajors() {
+  const chrome = versions ? parseInt(versions.chrome, 10) : parseInt(chromeMajor(), 10);
+  const opera = versions && versions.opera ? parseInt(versions.opera, 10) : chrome - 15;
+  return { chrome, edge: versions && versions.edge ? parseInt(versions.edge, 10) : chrome, opera };
+}
+// Brave memakai UA yang identik dengan Chrome (memang begitu aslinya). Opera: OPR/<versi Opera>.
+async function updateVersions() {
+  const r = await fetch('https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json', { signal: AbortSignal.timeout(12000) });
+  const j = await r.json();
+  const chrome = j.channels.Stable.version, major = parseInt(chrome, 10);
+  versions = { chrome, edge: chrome, brave: chrome, opera: `${major - 15}.0.0.0`, updatedAt: new Date().toISOString() };
+  fs.writeFileSync(VERS_FILE, JSON.stringify(versions, null, 2));
+  return versions;
+}
+const osFromPlatform = (pl) => ({ Win32: 'windows', MacIntel: 'mac', 'Linux x86_64': 'linux' }[pl]);
+function buildUA(browser, osKey) {
+  const o = OS_PRESETS[osKey] || OS_PRESETS[HOST_OS];
+  const m = currentMajors();
+  let ua = o.ua(m.chrome);
+  const brands = [{ brand: 'Not.A/Brand', version: '24' }, { brand: 'Chromium', version: String(m.chrome) }];
+  const full = [{ brand: 'Not.A/Brand', version: '24.0.0.0' }, { brand: 'Chromium', version: `${m.chrome}.0.0.0` }];
+  const add = (brand, v) => { brands.push({ brand, version: String(v) }); full.push({ brand, version: `${v}.0.0.0` }); };
+  if (browser === 'edge') { ua += ` Edg/${m.edge}.0.0.0`; add('Microsoft Edge', m.edge); }
+  else if (browser === 'opera') { ua += ` OPR/${m.opera}.0.0.0`; add('Opera', m.opera); }
+  else if (browser === 'brave') add('Brave', m.chrome);
+  else add('Google Chrome', m.chrome);
+  const meta = {
+    brands, fullVersionList: full, mobile: false, model: '', architecture: 'x86', bitness: '64', wow64: false,
+    platform: { windows: 'Windows', mac: 'macOS', linux: 'Linux' }[osKey] || 'Windows',
+    platformVersion: { windows: '15.0.0', mac: '14.5.0', linux: '6.5.0' }[osKey] || '15.0.0',
+  };
+  return { userAgent: ua, meta };
+}
+
+const OS_PRESETS = {
+  windows: {
+    platform: 'Win32',
+    ua: (v) => `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Safari/537.36`,
+    gpus: [
+      ['Google Inc. (NVIDIA)', 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (NVIDIA)', 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (Intel)', 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+      ['Google Inc. (AMD)', 'ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
+    ],
+    screens: [[1920, 1080], [1366, 768], [1536, 864], [1440, 900], [2560, 1440]],
+    cores: [4, 6, 8, 12, 16], mem: [4, 8, 8, 16],
+  },
+  mac: {
+    platform: 'MacIntel',
+    ua: (v) => `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Safari/537.36`,
+    gpus: [
+      ['Google Inc. (Apple)', 'ANGLE (Apple, Apple M1, OpenGL 4.1)'],
+      ['Google Inc. (Apple)', 'ANGLE (Apple, Apple M2, OpenGL 4.1)'],
+      ['Google Inc. (Intel Inc.)', 'ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics 640, OpenGL 4.1)'],
+    ],
+    screens: [[1440, 900], [1512, 982], [1728, 1117], [1280, 800]],
+    cores: [8, 10, 12], mem: [8, 8, 16],
+  },
+  linux: {
+    platform: 'Linux x86_64',
+    ua: (v) => `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Safari/537.36`,
+    gpus: [
+      ['Google Inc. (NVIDIA Corporation)', 'ANGLE (NVIDIA Corporation, NVIDIA GeForce GTX 1060/PCIe/SSE2, OpenGL 4.5.0)'],
+      ['Google Inc. (Intel)', 'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)'],
+      ['Google Inc. (AMD)', 'ANGLE (AMD, AMD Radeon RX 580 Series (polaris10, LLVM 15.0.7, DRM 3.49), OpenGL 4.6)'],
+    ],
+    screens: [[1920, 1080], [1366, 768], [2560, 1440]],
+    cores: [4, 8, 12], mem: [4, 8, 16],
+  },
+};
+
+const LOCALES = [
+  ['en-US', ['America/New_York', 'America/Chicago', 'America/Los_Angeles']],
+  ['en-GB', ['Europe/London']],
+  ['de-DE', ['Europe/Berlin']],
+  ['fr-FR', ['Europe/Paris']],
+  ['es-ES', ['Europe/Madrid']],
+  ['it-IT', ['Europe/Rome']],
+  ['pt-BR', ['America/Sao_Paulo']],
+  ['id-ID', ['Asia/Jakarta']],
+  ['ja-JP', ['Asia/Tokyo']],
+  ['nl-NL', ['Europe/Amsterdam']],
+];
+
+// OS komputer ini. Memalsukan OS lain membuat font/Client Hints tidak cocok dan mudah terdeteksi
+// (mis. whoer.net: "installed fonts do not match the operating system"), jadi default = OS asli.
+const HOST_OS = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform] || 'windows';
+
+function randomFingerprint(os, browser) {
+  const key = OS_PRESETS[os] ? os : HOST_OS;
+  const o = OS_PRESETS[key];
+  const [vendor, renderer] = rnd(o.gpus);
+  const [w, h] = rnd(o.screens);
+  const br = BROWSERS.includes(browser) ? browser : 'chrome';
+  return {
+    os: key,
+    browser: br,
+    userAgent: buildUA(br, key).userAgent,
+    platform: o.platform,
+    width: w, height: h,
+    hardwareConcurrency: rnd(o.cores),
+    deviceMemory: rnd(o.mem),
+    webglVendor: vendor, webglRenderer: renderer,
+    canvasNoise: true,
+    seed: Math.floor(Math.random() * 200) + 1,
+  };
+}
+
+const app = express();
+app.use(express.json({ limit: '200mb' }));
+app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
+const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
+app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS }));
+app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
+app.get('/api/ua', (req, res) => {
+  const os = OS_PRESETS[req.query.os] ? req.query.os : HOST_OS;
+  res.json({ userAgent: buildUA(req.query.browser, os).userAgent, platform: OS_PRESETS[os].platform, os });
+});
+app.get('/api/versions', (req, res) => res.json({ ...currentMajors(), full: versions, hostOs: HOST_OS }));
+app.post('/api/versions/update', async (req, res) => {
+  try { await updateVersions(); res.json({ ...currentMajors(), full: versions }); }
+  catch (e) { res.status(502).json({ error: 'Gagal mengambil versi terbaru (cek internet): ' + String(e.message || e).split('\n')[0] }); }
+});
+app.post('/api/proxy/check', async (req, res) => {
+  const { proxyServer, proxyUsername, proxyPassword } = req.body || {};
+  if (!proxyServer && !(req.body && req.body.direct)) return res.json({ ok: false, error: 'Proxy kosong' });
+  try {
+    res.json(await checkProxy({ proxyServer, proxyUsername, proxyPassword }));
+  } catch (e) {
+    res.json({ ok: false, error: String(e.message || e).split('\n')[0] });
+  }
+});
+app.use(express.static(path.join(__dirname, 'public')));
+
+const withStatus = (p) => ({ ...p, running: running.has(p.id), cookieCount: readCookies(p.id).length });
+
+app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
+
+// --- Aksi massal (profil yang dicentang) ---
+const idsOf = (req) => (Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
+
+app.post('/api/profiles/clone', (req, res) => {
+  const list = load(), made = [];
+  for (const id of idsOf(req)) {
+    const src = list.find((x) => x.id === id);
+    if (!src) continue;
+    const nid = crypto.randomUUID();
+    const { lastCheck, lastGeo, running: _r, cookieCount: _c, ...rest } = src;
+    made.push({ ...rest, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
+    const from = path.join(PROFILES_DIR, id);
+    if (!running.has(id) && fs.existsSync(from)) {
+      try { fs.cpSync(from, path.join(PROFILES_DIR, nid), { recursive: true, filter: (s) => !/^(Singleton|lockfile)/.test(path.basename(s)) }); } catch (e) {}
+    }
+    const ck = readCookies(id);
+    if (ck.length) writeCookies(nid, ck);
+  }
+  save(list.concat(made));
+  res.json({ cloned: made.length });
+});
+
+app.post('/api/profiles/randomize', (req, res) => {
+  const list = load(); let n = 0, live = 0;
+  for (const id of idsOf(req)) {
+    const i = list.findIndex((x) => x.id === id);
+    if (i < 0) continue;
+    const fp = randomFingerprint(list[i].os, list[i].browser);
+    list[i] = { ...list[i], ...fp }; n++;
+    if (running.has(id)) live++;
+  }
+  save(list);
+  res.json({ randomized: n, runningNeedRestart: live });
+});
+
+app.post('/api/profiles/proxy', (req, res) => {
+  const list = load(), ids = idsOf(req);
+  const px = Array.isArray(req.body.proxies) ? req.body.proxies : [];
+  if (!req.body.direct && !px.length) return res.status(400).json({ error: 'Isi minimal satu proxy' });
+  let n = 0;
+  for (const id of ids) {
+    const i = list.findIndex((x) => x.id === id);
+    if (i < 0) continue;
+    const p = req.body.direct ? { proxyServer: '', proxyUsername: '', proxyPassword: '' } : px[n % px.length];
+    list[i] = { ...list[i], proxyServer: p.proxyServer || '', proxyUsername: p.proxyUsername || '', proxyPassword: p.proxyPassword || '' };
+    delete list[i].lastCheck; n++;
+  }
+  save(list);
+  res.json({ updated: n });
+});
+
+app.post('/api/profiles', (req, res) => {
+  const list = load();
+  const p = {
+    id: crypto.randomUUID(),
+    seed: Math.floor(Math.random() * 200) + 1,
+    createdAt: new Date().toISOString(),
+    width: 1366, height: 768, browser: 'chrome',
+    canvasNoise: true, autoGeo: true, webrtcMode: 'proxy', saveCookies: true,
+    ...pick(req.body),
+  };
+  if (!p.name) p.name = `Profile ${list.length + 1}`;
+  list.push(p);
+  save(list);
+  res.status(201).json(withStatus(p));
+});
+
+app.put('/api/profiles/:id', (req, res) => {
+  const list = load();
+  const i = list.findIndex((p) => p.id === req.params.id);
+  if (i < 0) return res.status(404).json({ error: 'Not found' });
+  list[i] = { ...list[i], ...pick(req.body) };
+  save(list);
+  res.json(withStatus(list[i]));
+});
+
+app.delete('/api/profiles/:id', async (req, res) => {
+  const { id } = req.params;
+  if (running.has(id)) await running.get(id).close().catch(() => {});
+  save(load().filter((p) => p.id !== id));
+  fs.rmSync(path.join(PROFILES_DIR, id), { recursive: true, force: true });
+  fs.rmSync(cookieFile(id), { force: true });
+  res.status(204).end();
+});
+
+app.post('/api/profiles/:id/start', async (req, res) => {
+  const p = load().find((x) => x.id === req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  try {
+    const ctx = await launch(p);
+    if (ctx.geo) {
+      const list = load();
+      const i = list.findIndex((x) => x.id === p.id);
+      if (i >= 0) { list[i].lastGeo = ctx.geo; save(list); }
+    }
+    res.json({ running: true, geo: ctx.geo || null });
+  } catch (e) {
+    const msg = String(e.message || e);
+    if (/existing browser session|ProcessSingleton|SingletonLock|already in use/i.test(msg)) {
+      return res.status(409).json({
+        error: 'Profil ini masih terbuka di jendela Chromium lain (kemungkinan sisa dari sesi/server sebelumnya). ' +
+          'Tutup jendela browser profil tersebut, atau akhiri proses "chrome.exe" milik Playwright lewat Task Manager (Ctrl+Shift+Esc), lalu klik Start lagi.',
+      });
+    }
+    res.status(500).json({ error: msg.split('\n')[0] });
+  }
+});
+
+app.post('/api/profiles/:id/stop', async (req, res) => {
+  const ctx = running.get(req.params.id);
+  if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
+  running.delete(req.params.id);
+  res.json({ running: false });
+});
+
+// --- Cookies: export / import / hapus ---
+const profileExists = (id) => load().some((p) => p.id === id);
+
+app.get('/api/profiles/:id/cookies', async (req, res) => {
+  const { id } = req.params;
+  if (!profileExists(id)) return res.status(404).json({ error: 'Not found' });
+  const ctx = running.get(id);
+  const cookies = ctx ? await ctx.cookies() : readCookies(id);
+  res.setHeader('Content-Disposition', `attachment; filename="cookies-${id.slice(0, 8)}.json"`);
+  res.json(cookies);
+});
+
+app.post('/api/profiles/:id/cookies', async (req, res) => {
+  const { id } = req.params;
+  if (!profileExists(id)) return res.status(404).json({ error: 'Not found' });
+  try {
+    const incoming = normalizeCookies(req.body);
+    const ctx = running.get(id);
+    if (ctx) {
+      await ctx.addCookies(incoming);
+      await saveCookiesNow(id);
+    } else {
+      const map = new Map(readCookies(id).map((c) => [cookieKey(c), c]));
+      incoming.forEach((c) => map.set(cookieKey(c), c));
+      writeCookies(id, [...map.values()]);
+    }
+    res.json({ imported: incoming.length, total: ctx ? (await ctx.cookies()).length : readCookies(id).length });
+  } catch (e) {
+    res.status(400).json({ error: String(e.message || e).split('\n')[0] });
+  }
+});
+
+app.delete('/api/profiles/:id/cookies', async (req, res) => {
+  const { id } = req.params;
+  const ctx = running.get(id);
+  if (ctx) await ctx.clearCookies().catch(() => {});
+  fs.rmSync(cookieFile(id), { force: true });
+  res.status(204).end();
+});
+
+// Salin (suntikkan) cookies dari satu profil ke profil lain. Jika profil tujuan sedang berjalan,
+// cookie langsung disuntikkan ke browser-nya tanpa perlu restart.
+app.post('/api/profiles/:id/cookies/copy', async (req, res) => {
+  const { id } = req.params;
+  const targets = Array.isArray(req.body && req.body.to) ? req.body.to : [];
+  if (!profileExists(id)) return res.status(404).json({ error: 'Profil sumber tidak ditemukan' });
+  if (!targets.length) return res.status(400).json({ error: 'Pilih profil tujuan' });
+  await saveCookiesNow(id);
+  const src = running.get(id) ? await running.get(id).cookies() : readCookies(id);
+  if (!src.length) return res.status(400).json({ error: 'Profil sumber belum punya cookies' });
+  const done = [];
+  for (const t of targets) {
+    if (t === id || !profileExists(t)) continue;
+    const ctx = running.get(t);
+    if (ctx) { await ctx.addCookies(src).catch(() => {}); await saveCookiesNow(t); }
+    else {
+      const map = new Map(readCookies(t).map((c) => [cookieKey(c), c]));
+      src.forEach((c) => map.set(cookieKey(c), c));
+      writeCookies(t, [...map.values()]);
+    }
+    done.push(t);
+  }
+  res.json({ copied: src.length, targets: done.length });
+});
+
+// --- Cek IP / negara per profil (lewat proxy profil, atau koneksi langsung jika tanpa proxy) ---
+app.post('/api/profiles/:id/check', async (req, res) => {
+  const p = load().find((x) => x.id === req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  let result;
+  try { result = await checkProxy(p); }
+  catch (e) { result = { ok: false, error: String(e.message || e).split('\n')[0] }; }
+  result.at = new Date().toISOString();
+  result.direct = !p.proxyServer;
+  const list = load();
+  const i = list.findIndex((x) => x.id === p.id);
+  if (i >= 0) { list[i].lastCheck = result; save(list); }
+  res.json(result);
+});
+
+// --- Backup / Restore semua profil + cookies (untuk pindah ke RDP / komputer lain) ---
+app.get('/api/backup', async (req, res) => {
+  for (const id of running.keys()) await saveCookiesNow(id);
+  const profiles = load();
+  const cookies = {};
+  for (const p of profiles) { const c = readCookies(p.id); if (c.length) cookies[p.id] = c; }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${stamp}.json"`);
+  res.json({ app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies });
+});
+
+app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
+  const b = req.body || {};
+  if (b.app !== 'profile-manager' || !Array.isArray(b.profiles)) {
+    return res.status(400).json({ error: 'Bukan file backup Profile Manager' });
+  }
+  const list = load();
+  let added = 0, updated = 0, skipped = 0;
+  for (const raw of b.profiles) {
+    if (!raw || typeof raw.id !== 'string' || !/^[\w-]{1,64}$/.test(raw.id)) { skipped++; continue; }
+    if (running.has(raw.id)) { skipped++; continue; } // jangan timpa profil yang sedang berjalan
+    const { running: _r, cookieCount: _c, ...prof } = raw;
+    const i = list.findIndex((x) => x.id === prof.id);
+    if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
+    const ck = b.cookies && b.cookies[prof.id];
+    if (Array.isArray(ck)) writeCookies(prof.id, ck);
+  }
+  save(list);
+  res.json({ added, updated, skipped, total: list.length });
+});
+
+// ---------- Jendela aplikasi (bukan tab Chrome biasa) + shutdown otomatis ----------
+let uiCtx = null, closing = false;
+async function shutdown() {
+  if (closing) return; closing = true;
+  for (const id of [...running.keys()]) { await saveCookiesNow(id); await running.get(id).close().catch(() => {}); }
+  process.exit(0);
+}
+async function openUi(ownsServer) {
+  if (process.env.NO_UI === '1') return;
+  try {
+    uiCtx = await chromium.launchPersistentContext(path.join(DATA_DIR, 'ui-window'), {
+      headless: false, viewport: null,
+      ignoreDefaultArgs: ['--enable-automation'],
+      args: [`--app=http://127.0.0.1:${PORT}`, '--window-size=1320,860'],
+    });
+    // Jendela aplikasi ditutup -> server (dan semua profil) ikut berhenti.
+    uiCtx.on('close', () => (ownsServer ? shutdown() : process.exit(0)));
+  } catch (e) {
+    console.error('Gagal membuka jendela aplikasi:', e.message);
+    if (ownsServer) console.error(`Buka manual: http://127.0.0.1:${PORT}`);
+  }
+}
+
+if (require.main === module) {
+  const server = app.listen(PORT, '127.0.0.1');
+  server.once('listening', () => {
+    console.log(`Profile Manager: http://127.0.0.1:${PORT} (headless=${HEADLESS})`);
+    updateVersions().catch(() => {}); // versi browser otomatis diperbarui saat start (diam-diam jika offline)
+    openUi(true);
+  });
+  server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
+}
+module.exports = { launch, checkProxy, saveCookiesNow, running };
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
