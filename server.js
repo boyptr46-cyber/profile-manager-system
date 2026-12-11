@@ -289,10 +289,12 @@ async function launch(profile) {
     // Ukuran jendela custom, atau mengikuti layar desktop
     const w = Number(eff.winWidth), h = Number(eff.winHeight);
     if (w > 0 && h > 0) {
-      // Chrome/Edge punya lebar minimum, jadi ukuran kecil dicapai dengan memperkecil skala 50%
-      const scale = w < 500 || h < 300 ? 0.5 : 1;
-      if (scale !== 1) opts.args.push(`--force-device-scale-factor=${scale}`);
-      opts.args.push(`--window-size=${Math.round(w / scale)},${Math.round(h / scale)}`);
+      // Tanpa skala: isi halaman tetap ukuran normal (tidak ikut mengecil).
+      // Chrome/Edge punya lebar minimum jendela (~500px di Windows). Untuk jendela yang lebih kecil
+      // dipakai mode --app (tanpa tab/address bar). Ubah ke false untuk mematikannya.
+      const SMALL_WINDOW_APP_MODE = true;
+      opts.args.push(`--window-size=${w},${h}`);
+      if (SMALL_WINDOW_APP_MODE && (w < 500 || h < 300)) opts.args.push(`--app=${profile.startUrl || 'about:blank'}`);
       opts.viewport = null;
     } else if (eff.followScreen) {
       opts.args.push('--start-maximized');
