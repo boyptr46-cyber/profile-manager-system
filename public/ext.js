@@ -95,7 +95,7 @@
       }
       const id = b.dataset.id, act = b.dataset.act; if (!act) return;
       if (act === 'del') {
-        if (!confirm('Hapus ekstensi ini dari semua profil?')) return;
+        if (!await askConfirm('Hapus ekstensi ini dari semua profil?')) return;
         await api(`/api/extensions/${id}`, 'DELETE');
       } else {
         const all = act.endsWith('all'), ids = all ? profiles.map((p) => p.id) : [...selected];

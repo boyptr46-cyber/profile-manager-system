@@ -183,6 +183,19 @@ const $ = (s) => document.querySelector(s);
 const api = (url, method = 'GET', body) =>
   fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
     .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText); return r.status === 204 ? null : r.json(); });
+// Dialog bawaan (confirm/alert) otomatis dibatalkan oleh Playwright di jendela aplikasi, jadi pakai dialog sendiri.
+function askConfirm(msg) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.style.width = '420px';
+    d.innerHTML = '<div style="white-space:pre-line;margin-bottom:16px"></div><div class="row"><button class="sec" data-v="0">Batal</button><button data-v="1">OK</button></div>';
+    d.firstChild.textContent = msg;
+    d.onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v != null) { d.close(); d.remove(); resolve(v === '1'); } };
+    d.oncancel = () => { d.remove(); resolve(false); };
+    document.body.appendChild(d); d.showModal();
+  });
+}
+window.alert = (m) => toast(String(m));
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4500); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
@@ -265,14 +278,14 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       alert(`${r.cloned} profil di-clone (pengaturan, cookies & data browser disalin).`);
       selected.clear();
     } else if (kind === 'rand') {
-      if (!confirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
+      if (!await askConfirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
       const r = await api('/api/profiles/randomize', 'POST', { ids });
       toast(`✅ ${r.randomized} profil diacak (core, RAM, WebGL, resolusi, font, perangkat).` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
     } else if (kind === 'proxy') { openProxyDlg(); return; }
     else if (kind === 'start' || kind === 'stop') {
       for (const id of ids) { const p = profiles.find((x) => x.id === id); if (p && p.running === (kind === 'stop')) await api(`/api/profiles/${id}/${kind}`, 'POST').catch((e) => alert(`${p.name}: ${e.message}`)); }
     } else if (kind === 'del') {
-      if (!confirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
+      if (!await askConfirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
       for (const id of ids) await api(`/api/profiles/${id}`, 'DELETE');
       selected.clear();
     }
@@ -396,7 +409,7 @@ $('#restoreFile').onchange = async (e) => {
   try { data = JSON.parse(await f.text()); } catch (err) { alert('File bukan JSON yang valid'); return; }
   if (data.app !== 'profile-manager') { alert('Ini bukan file backup Profile Manager'); return; }
   const n = (data.profiles || []).length, ck = Object.keys(data.cookies || {}).length;
-  if (!confirm(`Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil dengan ID sama akan ditimpa.`)) return;
+  if (!await askConfirm(`Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil dengan ID sama akan ditimpa.`)) return;
   try {
     const r = await api('/api/backup', 'POST', data);
     alert(`Restore selesai: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati` : ''}.`);
@@ -433,7 +446,7 @@ $('#ckFile').onchange = async (e) => {
     await refresh(); updateCookiePanel(); alert(`${j.imported} cookie diimpor (total ${j.total}).`);
   } catch (err) { alert('Gagal import: ' + err.message); }
 };
-$('#ckClear').onclick = async () => { if (!confirm('Hapus semua cookies profil ini?')) return; await api(`/api/profiles/${editing}/cookies`, 'DELETE'); await refresh(); updateCookiePanel(); };
+$('#ckClear').onclick = async () => { if (!await askConfirm('Hapus semua cookies profil ini?')) return; await api(`/api/profiles/${editing}/cookies`, 'DELETE'); await refresh(); updateCookiePanel(); };
 
 // ---- Form profil ----
 const OS_NAME = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
@@ -513,7 +526,7 @@ $('#form').onsubmit = async (e) => {
     let r;
     try { r = await runProxyCheck(px); } catch (err) { r = { ok: false, error: err.message }; }
     showResult(r); save.disabled = false;
-    if (!r.ok && !confirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
+    if (!r.ok && !await askConfirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
   } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; }
   await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
   $('#dlg').close(); refresh();
