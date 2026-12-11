@@ -21,7 +21,7 @@ const FIELDS = [
   'name', 'notes', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs',
+  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -598,6 +598,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
   if (!p) return res.status(404).json({ error: 'Not found' });
   try {
     const ctx = await launch(p);
+    { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
     if (ctx.geo) {
       const list = load();
       const i = list.findIndex((x) => x.id === p.id);
@@ -757,7 +758,41 @@ async function openUi(ownsServer) {
   }
 }
 
+
+// ---------- Kill switch proxy ----------
+// Profil yang sedang berjalan DAN memakai proxy dicek berkala lewat proxy-nya sendiri. Jika gagal
+// KILL_FAILS kali berturut-turut, profil langsung dihentikan (cookies disimpan dulu). Profil Direct diabaikan.
+const KILL_INTERVAL = 15000, KILL_FAILS = 2, KILL_TIMEOUT = 12000;
+const killState = new Map(); // id -> { fails, busy }
+async function killSwitchTick() {
+  for (const id of [...running.keys()]) {
+    const p = load().find((x) => x.id === id);
+    if (!p || !p.proxyServer || p.killSwitch === false) { killState.delete(id); continue; }
+    const st = killState.get(id) || { fails: 0, busy: false };
+    killState.set(id, st);
+    if (st.busy) continue;
+    st.busy = true;
+    (async () => {
+      let err = null;
+      try {
+        await Promise.race([checkProxy(p), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), KILL_TIMEOUT))]);
+      } catch (e) { err = String(e.message || e).split('\n')[0]; }
+      st.busy = false;
+      if (!err) { st.fails = 0; return; }
+      if (++st.fails < KILL_FAILS || !running.has(id)) return;
+      console.error(`[kill-switch] proxy mati, menghentikan profil "${p.name}": ${err}`);
+      const ctx = running.get(id);
+      try { await saveCookiesNow(id); } catch (e) {}
+      running.delete(id); killState.delete(id);
+      await ctx.close().catch(() => {});
+      const list = load(), i = list.findIndex((x) => x.id === id);
+      if (i >= 0) { list[i].lastKill = { at: new Date().toISOString(), reason: err }; list[i].lastCheck = { ok: false, error: err, at: new Date().toISOString() }; save(list); }
+    })();
+  }
+}
+
 if (require.main === module) {
+  setInterval(() => killSwitchTick().catch(() => {}), KILL_INTERVAL);
   const server = app.listen(PORT, '127.0.0.1');
   server.once('listening', () => {
     console.log(`Profile Manager: http://127.0.0.1:${PORT} (headless=${HEADLESS})`);

@@ -147,6 +147,10 @@
       <button type="button" class="sec" id="checkProxyBtn">🔍 Cek koneksi</button>
       <span id="proxyResult" class="mut"></span>
     </div>
+    <label class="full" id="killRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
+      <input name="killSwitch" type="checkbox" checked style="margin-top:3px">
+      <span>🛡 Kill switch: hentikan profil otomatis jika proxy mati<div class="mut">Dicek tiap 15 dtk; 2× gagal berturut-turut → profil di-Stop (cookies disimpan). Tidak berlaku untuk mode Direct.</div></span>
+    </label>
 
     <h3>Cookies</h3>
     <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
@@ -202,7 +206,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 3) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true };
 
 // ---- Tema ----
 const themeSel = $('#themeSel');
@@ -230,7 +234,7 @@ async function refresh() {
       <td class="mut">${p.proxyServer ? esc(p.proxyServer.replace(/^http:\/\//, '')) : 'Direct'}</td>
       <td id="ip-${p.id}">${ipCell(p)}</td>
       <td>${fpCell(p)}</td>
-      <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}</td>
+      <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}</td>
       <td class="act">
         ${p.running ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
         <button class="sec" onclick="edit('${p.id}')">Edit</button>
@@ -322,7 +326,7 @@ function formatProxy(p) {
   return (scheme === 'http' ? '' : scheme + '://') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.proxyPassword || ''}` : '');
 }
 function readProxy() { return $('#proxyMode').value === 'direct' ? null : parseProxy($('#proxyLine').value); }
-function syncMode() { $('#proxyBox').style.display = $('#proxyMode').value === 'direct' ? 'none' : ''; $('#checkProxyBtn').textContent = $('#proxyMode').value === 'direct' ? '🔍 Cek IP asli' : '🔍 Cek proxy'; $('#proxyResult').textContent = ''; }
+function syncMode() { $('#proxyBox').style.display = $('#proxyMode').value === 'direct' ? 'none' : ''; $('#killRow').style.display = $('#proxyMode').value === 'direct' ? 'none' : ''; $('#checkProxyBtn').textContent = $('#proxyMode').value === 'direct' ? '🔍 Cek IP asli' : '🔍 Cek proxy'; $('#proxyResult').textContent = ''; }
 $('#proxyMode').onchange = syncMode;
 
 function showResult(r) {
