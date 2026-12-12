@@ -311,7 +311,8 @@ async function launch(profile) {
       opts.proxy = proxy;
       if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS); // cegah WebRTC membocorkan IP asli di luar proxy
     }
-    const ignore = ['--disable-component-update'];
+    // Abaikan flag bawaan Playwright yang memblokir unduhan Widevine DRM (konten terproteksi seperti Spotify).
+    const ignore = ['--disable-component-update', '--disable-background-networking', '--disable-component-extensions-with-background-pages', '--enable-automation'];
     const extArgs = extensionArgs(profile);
     if (extArgs) { opts.args.push(...extArgs); ignore.push('--disable-extensions'); }
     opts.ignoreDefaultArgs = ignore;
@@ -319,7 +320,17 @@ async function launch(profile) {
     // jadi profil Chrome yang memakai ekstensi tetap dibuka dengan Chromium.
     if (profile.browser === 'edge') opts.channel = 'msedge';
     else if (profile.browser === 'chrome' && !extArgs) opts.channel = 'chrome';
-    ctx = await chromium.launchPersistentContext(path.join(PROFILES_DIR, profile.id), opts);
+    const profileDir = path.join(PROFILES_DIR, profile.id);
+    // Salin WidevineCdm dari Chrome/Edge lokal (Windows) agar pemutaran DRM (Spotify, dll.) langsung aktif sejak buka pertama.
+    if (process.platform === 'win32' && !fs.existsSync(path.join(profileDir, 'WidevineCdm'))) {
+      const localApp = process.env.LOCALAPPDATA || '';
+      const wvSrc = [
+        path.join(localApp, 'Google', 'Chrome', 'User Data', 'WidevineCdm'),
+        path.join(localApp, 'Microsoft', 'Edge', 'User Data', 'WidevineCdm'),
+      ].find((d) => localApp && fs.existsSync(d));
+      if (wvSrc) { try { fs.mkdirSync(profileDir, { recursive: true }); fs.cpSync(wvSrc, path.join(profileDir, 'WidevineCdm'), { recursive: true }); } catch (e) {} }
+    }
+    ctx = await chromium.launchPersistentContext(profileDir, opts);
     await ctx.addInitScript(fingerprintScript(eff));
     if (wmode === 'block') await ctx.addInitScript(webrtcBlockScript());
     ctx.geo = geo && { ...geo, locale: eff.locale };
