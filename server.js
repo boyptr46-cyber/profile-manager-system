@@ -705,6 +705,22 @@ app.post('/api/profiles/country', (req, res) => {
   res.json({ updated });
 });
 
+app.post('/api/profiles/url', (req, res) => {
+  const list = load(), ids = idsOf(req);
+  const clear = !!(req.body && req.body.clear);
+  const urls = Array.isArray(req.body && req.body.urls) ? req.body.urls.map((u) => String(u || '').trim()).filter(Boolean) : [];
+  if (!clear && !urls.length) return res.status(400).json({ error: 'Isi minimal satu URL' });
+  let n = 0;
+  for (const id of ids) {
+    const i = list.findIndex((x) => x.id === id);
+    if (i < 0) continue;
+    list[i].startUrl = clear ? '' : urls[n % urls.length];
+    n++;
+  }
+  save(list);
+  res.json({ updated: n });
+});
+
 app.post('/api/profiles', (req, res) => {
   const list = load();
   const p = {

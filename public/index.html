@@ -24,7 +24,7 @@
   button.ok { background:var(--ok); } button.bad { background:var(--bad); }
   select, input, textarea { background:var(--bg); color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; }
   select:focus, input:focus, textarea:focus { outline:2px solid color-mix(in srgb,var(--acc) 50%,transparent); border-color:var(--acc); }
-  .bulk { display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+  .bulk { display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin-bottom:14px; position:sticky; top:var(--hdr-h, 60px); z-index:4; box-shadow:0 6px 20px rgba(0,0,0,.22); }
   .bulk .cnt { color:var(--mut); margin-right:auto; }
   .tw { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.15); }
   table { width:100%; border-collapse:collapse; }
@@ -114,6 +114,7 @@
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
+    <button class="sec" data-bulk="url">🔗 Set URL</button>
     <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
     <button class="sec" data-bulk="start">▶ Start</button>
     <button class="sec" data-bulk="stop">■ Stop</button>
@@ -573,7 +574,8 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       if (!await askConfirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
       const r = await api('/api/profiles/randomize', 'POST', { ids });
       toast(`✅ ${r.randomized} profil diacak (core, RAM, WebGL, resolusi, font, perangkat).` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
-    } else if (kind === 'proxy') { openProxyDlg(); return; }
+    } else if (kind === 'url') { urlDlg(ids); return; }
+    else if (kind === 'proxy') { openProxyDlg(); return; }
     else if (kind === 'timer') { timerDlg(ids); return; }
     else if (kind === 'res') { resDlg(ids); return; }
     else if (kind === 'win') {
@@ -592,6 +594,45 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   } catch (e) { alert(e.message); }
   refresh();
 });
+
+function urlDlg(ids) {
+  const d = document.createElement('dialog');
+  d.style.width = '520px';
+  d.innerHTML = `<div style="margin-bottom:12px;font-weight:600">🔗 Set URL awal untuk ${ids.length} profil</div>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="uClear"> Kosongkan URL awal</label>
+    <label id="uBox">Daftar URL, satu per baris
+      <textarea id="uText" rows="6" placeholder="https://example.com&#10;https://situs-lain.com"></textarea>
+    </label>
+    <div class="note" style="margin-top:8px">1 URL → dipakai semua profil terpilih. Beberapa URL → dibagi berurutan ke profil terpilih (berulang jika kurang).</div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+  const clr = d.querySelector('#uClear'), box = d.querySelector('#uBox'), txt = d.querySelector('#uText');
+  clr.onchange = () => { box.style.display = clr.checked ? 'none' : ''; };
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v !== '1') { close(); return; }
+    try {
+      const clear = clr.checked;
+      const urls = clear ? [] : txt.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const r = await api('/api/profiles/url', 'POST', { ids, clear, urls });
+      close();
+      toast(`✅ ${r.updated} profil diperbarui (${clear ? 'URL dikosongkan' : 'URL diterapkan'}).`);
+      refresh();
+    } catch (err) { alert(err.message); }
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+
+// Kunci posisi toolbar aksi massal tepat di bawah header saat halaman di-scroll
+(() => {
+  const hdr = document.querySelector('header');
+  const syncHdr = () => { if (hdr) document.documentElement.style.setProperty('--hdr-h', (hdr.offsetHeight + 8) + 'px'); };
+  syncHdr();
+  if (hdr && typeof ResizeObserver !== 'undefined') new ResizeObserver(syncHdr).observe(hdr);
+  window.addEventListener('resize', syncHdr);
+})();
 
 // ---- Proxy: satu kolom ip:port:user:password ----
 // Menerima: host:port | host:port:user:pass | user:pass@host:port | scheme://...
