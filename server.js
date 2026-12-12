@@ -287,14 +287,21 @@ async function launch(profile) {
     };
     if (eff.userAgent) opts.userAgent = eff.userAgent;
     // Ukuran jendela custom, atau mengikuti layar desktop
+    const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
+    const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.filter(isRestorableUrl) : [];
+    const restoreUrls = savedUrls.length ? savedUrls : (profile.startUrl ? [profile.startUrl] : []);
     const w = Number(eff.winWidth), h = Number(eff.winHeight);
+    let isSmallApp = false;
     if (w > 0 && h > 0) {
       // Tanpa skala: isi halaman tetap ukuran normal (tidak ikut mengecil).
       // Chrome/Edge punya lebar minimum jendela (~500px di Windows). Untuk jendela yang lebih kecil
       // dipakai mode --app (tanpa tab/address bar). Ubah ke false untuk mematikannya.
       const SMALL_WINDOW_APP_MODE = true;
       opts.args.push(`--window-size=${w},${h}`);
-      if (SMALL_WINDOW_APP_MODE && (w < 500 || h < 300)) opts.args.push(`--app=${profile.startUrl || 'about:blank'}`);
+      if (SMALL_WINDOW_APP_MODE && (w < 500 || h < 300)) {
+        isSmallApp = true;
+        opts.args.push(`--app=${restoreUrls[0] || 'about:blank'}`);
+      }
       opts.viewport = null;
     } else if (eff.followScreen) {
       opts.args.push('--start-maximized');
@@ -358,16 +365,55 @@ async function launch(profile) {
     throw e;
   }
   running.set(profile.id, ctx);
-  if (ctx.saveCookies) {
-    const timer = setInterval(() => saveCookiesNow(profile.id), 10000);
-    const onPage = (pg) => pg.on('close', () => saveCookiesNow(profile.id));
-    ctx.pages().forEach(onPage);
-    ctx.on('page', onPage);
-    ctx.on('close', () => clearInterval(timer));
+
+  // Simpan daftar tab terakhir & cookies secara berkala dan setiap halaman berpindah/ditutup,
+  // supaya saat profil ditutup (baik lewat tombol Stop maupun X) dan dibuka lagi, tidak blank & cookies tetap utuh.
+  const persistLastUrls = (urls) => {
+    const clean = [...new Set((urls || []).filter((u) => /^https?:\/\//i.test(String(u || ''))))].slice(0, 20);
+    if (!clean.length) return;
+    const list = load(), i = list.findIndex((x) => x.id === profile.id);
+    if (i < 0) return;
+    if (JSON.stringify(list[i].lastUrls || []) === JSON.stringify(clean)) return;
+    list[i].lastUrls = clean;
+    save(list);
+  };
+  ctx.lastUrls = [...restoreUrls];
+  let ckDebounce = null;
+  const scheduleCookieSave = () => {
+    if (!ctx.saveCookies || ckDebounce) return;
+    ckDebounce = setTimeout(() => { ckDebounce = null; saveCookiesNow(profile.id); }, 2000);
+  };
+  const captureUrls = () => {
+    try {
+      const cur = ctx.pages().map((pg) => pg.url()).filter((u) => /^https?:\/\//i.test(String(u || '')));
+      if (cur.length) { ctx.lastUrls = cur; persistLastUrls(cur); }
+    } catch (e) {}
+  };
+  const trackPage = (pg) => {
+    pg.on('framenavigated', (frame) => { if (frame === pg.mainFrame()) { captureUrls(); scheduleCookieSave(); } });
+    pg.on('load', () => { captureUrls(); scheduleCookieSave(); });
+    pg.on('close', () => { captureUrls(); saveCookiesNow(profile.id); });
+  };
+  ctx.pages().forEach(trackPage);
+  ctx.on('page', trackPage);
+  const syncTimer = setInterval(() => { captureUrls(); if (ctx.saveCookies) saveCookiesNow(profile.id); }, 5000);
+  ctx.on('close', () => {
+    clearInterval(syncTimer);
+    if (ckDebounce) clearTimeout(ckDebounce);
+    persistLastUrls(ctx.lastUrls);
+    running.delete(profile.id);
+    cleanup();
+  });
+
+  // Pulihkan tab terakhir yang terbuka sebelum ditutup (atau URL awal jika belum ada riwayat tab)
+  const firstPage = ctx.pages()[0] || (await ctx.newPage());
+  if (restoreUrls.length && !isSmallApp) {
+    firstPage.goto(restoreUrls[0]).catch(() => {});
+    for (let idx = 1; idx < restoreUrls.length; idx++) {
+      const u = restoreUrls[idx];
+      ctx.newPage().then((pg) => pg.goto(u).catch(() => {})).catch(() => {});
+    }
   }
-  ctx.on('close', () => { running.delete(profile.id); cleanup(); });
-  const page = ctx.pages()[0] || (await ctx.newPage());
-  if (profile.startUrl) page.goto(profile.startUrl).catch(() => {});
   return ctx;
 }
 
@@ -715,6 +761,7 @@ app.post('/api/profiles/url', (req, res) => {
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) continue;
     list[i].startUrl = clear ? '' : urls[n % urls.length];
+    delete list[i].lastUrls;
     n++;
   }
   save(list);
@@ -744,6 +791,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if (i < 0) return res.status(404).json({ error: 'Not found' });
   const patch = pick(req.body);
   if ('country' in patch) patch.country = normCountry(patch.country);
+  if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) delete list[i].lastUrls;
   list[i] = { ...list[i], ...patch };
   save(list);
   res.json(withStatus(list[i]));
