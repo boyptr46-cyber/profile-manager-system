@@ -19,7 +19,7 @@ const running = new Map(); // id -> BrowserContext
 const timers = new Map(); // id -> { phase: 'on'|'off', until, busy }
 
 const FIELDS = [
-  'name', 'notes', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
+  'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
   'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes',
@@ -676,6 +676,24 @@ app.post('/api/profiles/proxy', (req, res) => {
   res.json({ updated: n });
 });
 
+const normCountry = (v) => {
+  const s = String(v || '').trim();
+  return /^[a-z]{2}$/i.test(s) ? s.toUpperCase() : s;
+};
+
+app.post('/api/profiles/country', (req, res) => {
+  const ids = new Set(idsOf(req)), list = load();
+  const country = normCountry(req.body && req.body.country);
+  let updated = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    p.country = country;
+    updated++;
+  }
+  save(list);
+  res.json({ updated });
+});
+
 app.post('/api/profiles', (req, res) => {
   const list = load();
   const p = {
@@ -686,6 +704,7 @@ app.post('/api/profiles', (req, res) => {
     canvasNoise: true, autoGeo: true, webrtcMode: 'proxy', saveCookies: true,
     ...pick(req.body),
   };
+  if ('country' in p) p.country = normCountry(p.country);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -696,7 +715,9 @@ app.put('/api/profiles/:id', (req, res) => {
   const list = load();
   const i = list.findIndex((p) => p.id === req.params.id);
   if (i < 0) return res.status(404).json({ error: 'Not found' });
-  list[i] = { ...list[i], ...pick(req.body) };
+  const patch = pick(req.body);
+  if ('country' in patch) patch.country = normCountry(patch.country);
+  list[i] = { ...list[i], ...patch };
   save(list);
   res.json(withStatus(list[i]));
 });

@@ -63,6 +63,25 @@
   .ipbox { display:flex; flex-direction:column; gap:3px; }
   td { vertical-align:top; }
   #toast { position:fixed; bottom:22px; right:22px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ok); padding:12px 16px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.4); z-index:99; display:none; max-width:360px; white-space:pre-line; }
+  .cbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  .cpill { background:var(--card); border:1px solid var(--line); color:var(--txt); padding:6px 12px; border-radius:999px; font-size:13px; font-weight:500; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:.15s; }
+  .cpill:hover { background:var(--hover); transform:translateY(-1px); }
+  .cpill.active { background:linear-gradient(135deg,var(--acc),var(--acc2)); border-color:transparent; color:#fff; }
+  .cpill .cnum { font-size:11px; padding:1px 6px; border-radius:999px; background:rgba(255,255,255,.14); }
+  .cpill:not(.active) .cnum { background:var(--hover); color:var(--mut); }
+  .cg { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:14px; box-shadow:0 6px 24px rgba(0,0,0,.15); }
+  .cg-hdr { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:11px 16px; background:var(--bg2); border-bottom:1px solid var(--line); cursor:pointer; user-select:none; }
+  .cg.collapsed .cg-hdr { border-bottom:0; }
+  .cg.collapsed .cg-body { display:none; }
+  .cg-left { display:flex; align-items:center; gap:10px; font-weight:600; font-size:14px; }
+  .cg-chev { display:inline-block; width:14px; color:var(--mut); transition:transform .15s; }
+  .cg.collapsed .cg-chev { transform:rotate(-90deg); }
+  .cg-flag { font-size:18px; line-height:1; }
+  .cg-badge { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--hover); color:var(--mut); border:1px solid var(--line); }
+  .cg-badge.on { background:color-mix(in srgb,var(--ok) 18%,transparent); color:var(--ok); border-color:transparent; }
+  .cg-acts { display:flex; gap:6px; align-items:center; }
+  .cg-acts button { padding:5px 10px; font-size:12px; }
+  .cg-empty { text-align:center; padding:26px; color:var(--mut); }
 </style>
 </head>
 <body>
@@ -85,8 +104,11 @@
   </div>
 </header>
 <main>
+  <div class="cbar" id="countryBar"></div>
   <div class="bulk">
-    <span class="cnt" id="selCnt">0 profil dipilih</span>
+    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);cursor:pointer"><input type="checkbox" id="selAll"> <span class="cnt" id="selCnt" style="margin:0">0 profil dipilih</span></label>
+    <span style="margin-right:auto"></span>
+    <button class="sec" data-bulk="country">🌍 Pindah negara</button>
     <button class="sec" data-bulk="clone">📑 Clone</button>
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
     <button class="sec" data-bulk="timer">⏱ Timer</button>
@@ -97,17 +119,17 @@
     <button class="sec" data-bulk="stop">■ Stop</button>
     <button class="sec" data-bulk="del">🗑 Hapus</button>
   </div>
-  <div class="tw"><table>
-    <thead><tr><th style="width:32px"><input type="checkbox" id="selAll"></th><th>Nama</th><th>Browser</th><th>IP / Negara</th><th>Fingerprint</th><th>Status</th><th></th></tr></thead>
-    <tbody id="list"></tbody>
-  </table></div>
+  <div id="groups"></div>
 </main>
 
 <dialog id="dlg">
   <form id="form">
     <h3>Umum</h3>
     <label>Nama (jadi label di jendela browser)<input name="name" required></label>
-    <label>URL awal<input name="startUrl" placeholder="https://browserleaks.com/ip"></label>
+    <label>Negara / Grup
+      <select name="country" id="countrySel"></select>
+    </label>
+    <label class="full">URL awal<input name="startUrl" placeholder="https://browserleaks.com/ip"></label>
     <label class="full">Catatan<textarea name="notes" rows="2"></textarea></label>
 
     <h3>Browser &amp; Fingerprint
@@ -293,33 +315,213 @@ themeSel.value = localStorage.getItem('pm-theme') || 'dark';
 document.documentElement.dataset.theme = themeSel.value;
 themeSel.onchange = () => { document.documentElement.dataset.theme = themeSel.value; localStorage.setItem('pm-theme', themeSel.value); };
 
-// ---- Daftar profil ----
+// ---- Daftar profil & pengelompokan negara ----
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera' };
 let vers = null;
 const brVer = (b) => vers ? (vers[b === 'brave' ? 'chrome' : b] || '') : '';
+const flag = (cc) => cc && /^[A-Z]{2}$/i.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '🌐';
+
+const COUNTRY_NAMES = {
+  SG: 'Singapura', ID: 'Indonesia', US: 'Amerika Serikat', MY: 'Malaysia', JP: 'Jepang',
+  KR: 'Korea Selatan', HK: 'Hong Kong', TW: 'Taiwan', TH: 'Thailand', VN: 'Vietnam',
+  PH: 'Filipina', AU: 'Australia', GB: 'Inggris', DE: 'Jerman', NL: 'Belanda',
+  FR: 'Prancis', CA: 'Kanada', IN: 'India', BR: 'Brasil', RU: 'Rusia',
+  TR: 'Turki', AE: 'Uni Emirat Arab', CH: 'Swiss', IT: 'Italia', ES: 'Spanyol',
+  PL: 'Polandia', SE: 'Swedia', NO: 'Norwegia', FI: 'Finlandia', NZ: 'Selandia Baru',
+};
+const regionNames = typeof Intl !== 'undefined' && Intl.DisplayNames ? new Intl.DisplayNames(['id'], { type: 'region' }) : null;
+function countryName(code) {
+  if (!code) return 'Tanpa Negara';
+  if (COUNTRY_NAMES[code]) return COUNTRY_NAMES[code];
+  if (/^[A-Z]{2}$/.test(code) && regionNames) { try { return regionNames.of(code) || code; } catch (e) {} }
+  return code;
+}
+const countryTitle = (code) => (code ? `Profil ${countryName(code)}` : 'Tanpa Negara');
+const profileCountry = (p) => String(p.country || (p.lastCheck && p.lastCheck.ok && p.lastCheck.country) || (p.lastGeo && p.lastGeo.country) || '').trim();
+
+let pinnedCountries = (() => { try { return JSON.parse(localStorage.getItem('pm-countries') || '[]'); } catch (e) { return []; } })();
+const savePinned = () => localStorage.setItem('pm-countries', JSON.stringify(pinnedCountries));
+const collapsedGroups = new Set((() => { try { return JSON.parse(localStorage.getItem('pm-collapsed') || '[]'); } catch (e) { return []; } })());
+const saveCollapsed = () => localStorage.setItem('pm-collapsed', JSON.stringify([...collapsedGroups]));
+let activeCountry = localStorage.getItem('pm-country-filter') || 'ALL';
+let pendingCountry = null;
+
+function setCountryFilter(code) {
+  activeCountry = code;
+  localStorage.setItem('pm-country-filter', code);
+  if (code !== 'ALL') { collapsedGroups.delete(code); saveCollapsed(); }
+  renderDashboard();
+}
+function toggleGroup(code) {
+  if (collapsedGroups.has(code)) collapsedGroups.delete(code); else collapsedGroups.add(code);
+  saveCollapsed();
+  renderDashboard();
+}
+function removePinnedCountry(code) {
+  pinnedCountries = pinnedCountries.filter((c) => c !== code);
+  savePinned();
+  if (activeCountry === code) { activeCountry = 'ALL'; localStorage.setItem('pm-country-filter', 'ALL'); }
+  renderDashboard();
+}
+function newProfileIn(code) {
+  pendingCountry = code || '';
+  edit(null);
+}
+function countryOptionsHtml(current) {
+  const seen = new Set(Object.keys(COUNTRY_NAMES));
+  const extra = [...new Set([...pinnedCountries, ...profiles.map(profileCountry), current || ''])].filter((c) => c && !seen.has(c));
+  return '<option value="">🌐 Otomatis (ikuti IP)</option>' +
+    Object.entries(COUNTRY_NAMES).map(([k, v]) => `<option value="${esc(k)}">${flag(k)} ${esc(v)} (${esc(k)})</option>`).join('') +
+    extra.map((k) => `<option value="${esc(k)}">${flag(k)} ${esc(countryName(k))}</option>`).join('');
+}
+function fillCountrySelect(current) {
+  const sel = $('#countrySel');
+  if (!sel) return;
+  sel.innerHTML = countryOptionsHtml(current);
+  sel.value = current || '';
+}
+function addCountryDlg() {
+  const d = document.createElement('dialog');
+  d.style.width = '400px';
+  d.innerHTML = `<div style="margin-bottom:12px;font-weight:600">🌍 Tambah Grup Negara</div>
+    <label style="margin-bottom:10px">Pilih negara
+      <select id="acSel">${Object.entries(COUNTRY_NAMES).map(([k, v]) => `<option value="${k}">${flag(k)} ${esc(v)} (${k})</option>`).join('')}</select>
+    </label>
+    <label>Atau tulis nama/kode negara lain (opsional)
+      <input id="acCustom" placeholder="Contoh: UK, SG, atau nama grup">
+    </label>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Tambah</button></div>`;
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v === '1') {
+      let code = d.querySelector('#acCustom').value.trim() || d.querySelector('#acSel').value;
+      if (/^[a-z]{2}$/i.test(code)) code = code.toUpperCase();
+      if (code) {
+        if (!pinnedCountries.includes(code)) { pinnedCountries.push(code); savePinned(); }
+        collapsedGroups.delete(code); saveCollapsed();
+        activeCountry = code; localStorage.setItem('pm-country-filter', code);
+        renderDashboard();
+      }
+    }
+    close();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+function countryDlg(ids) {
+  const d = document.createElement('dialog');
+  d.style.width = '400px';
+  d.innerHTML = `<div style="margin-bottom:12px;font-weight:600">🌍 Pindah negara untuk ${ids.length} profil</div>
+    <label>Pilih negara tujuan
+      <select id="mvSel">${countryOptionsHtml()}</select>
+    </label>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Pindahkan</button></div>`;
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    const country = d.querySelector('#mvSel').value;
+    close();
+    if (v !== '1') return;
+    try {
+      const r = await api('/api/profiles/country', 'POST', { ids, country });
+      if (country) { collapsedGroups.delete(country); saveCollapsed(); }
+      toast(`✅ ${r.updated} profil dipindahkan ke ${country ? countryTitle(country) : 'Otomatis'}.`);
+    } catch (err) { alert(err.message); }
+    refresh();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+
+function getGroupedProfiles() {
+  const map = new Map();
+  for (const c of pinnedCountries) if (c && !map.has(c)) map.set(c, []);
+  for (const p of profiles) {
+    const c = profileCountry(p);
+    if (!map.has(c)) map.set(c, []);
+    map.get(c).push(p);
+  }
+  const keys = [...map.keys()].sort((a, b) => {
+    if (!a) return 1;
+    if (!b) return -1;
+    return countryName(a).localeCompare(countryName(b), 'id');
+  });
+  return { map, keys };
+}
+function visibleProfiles() {
+  const { map, keys } = getGroupedProfiles();
+  if (activeCountry !== 'ALL' && map.has(activeCountry)) return map.get(activeCountry);
+  return keys.flatMap((k) => map.get(k));
+}
+function profileRow(p) {
+  return `<tr>
+    <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
+    <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
+      <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+    <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
+    <td id="ip-${p.id}">${ipCell(p)}</td>
+    <td>${fpCell(p)}</td>
+    <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
+    <td class="act">
+      ${p.running || p.timer ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+      <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)}` : ''}</button>
+      <button class="sec" onclick="edit('${p.id}')">Edit</button>
+    </td>
+  </tr>`;
+}
+function renderDashboard() {
+  const { map, keys } = getGroupedProfiles();
+  if (activeCountry !== 'ALL' && !map.has(activeCountry)) activeCountry = 'ALL';
+  $('#countryBar').innerHTML =
+    `<button type="button" class="cpill ${activeCountry === 'ALL' ? 'active' : ''}" onclick="setCountryFilter('ALL')">📋 Semua <span class="cnum">${profiles.length}</span></button>` +
+    keys.map((k) => `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''}" onclick="setCountryFilter(${esc(JSON.stringify(k))})">${flag(k)} ${esc(countryName(k))} <span class="cnum">${map.get(k).length}</span></button>`).join('') +
+    `<button type="button" class="cpill" onclick="addCountryDlg()">+ Negara</button>`;
+
+  const box = $('#groups');
+  const shown = activeCountry === 'ALL' ? keys : [activeCountry];
+  if (!shown.length) {
+    box.innerHTML = `<div class="cg"><div class="empty">Belum ada profil.<div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button onclick="newProfileIn('SG')">+ Buat Profil Singapura</button><button class="sec" onclick="addCountryDlg()">+ Tambah Negara</button></div></div></div>`;
+  } else {
+    box.innerHTML = shown.map((k) => {
+      const items = map.get(k) || [];
+      const runCnt = items.filter((p) => p.running).length;
+      const allInGroup = items.length > 0 && items.every((p) => selected.has(p.id));
+      const isCollapsed = activeCountry === 'ALL' && collapsedGroups.has(k);
+      const kArg = esc(JSON.stringify(k));
+      return `<div class="cg ${isCollapsed ? 'collapsed' : ''}">
+        <div class="cg-hdr" onclick="toggleGroup(${kArg})">
+          <div class="cg-left">
+            <span class="cg-chev">▾</span>
+            <span class="cg-flag">${flag(k)}</span>
+            <span>${esc(countryTitle(k))}</span>
+            <span class="cg-badge">${items.length} profil</span>
+            ${runCnt ? `<span class="cg-badge on">● ${runCnt} berjalan</span>` : ''}
+          </div>
+          <div class="cg-acts" onclick="event.stopPropagation()">
+            <button onclick="newProfileIn(${kArg})">+ Buat Profil</button>
+            ${!items.length && pinnedCountries.includes(k) ? `<button class="sec" title="Hapus grup kosong" onclick="removePinnedCountry(${kArg})">✕</button>` : ''}
+          </div>
+        </div>
+        <div class="cg-body">
+          ${items.length ? `<table>
+            <thead><tr><th style="width:32px"><input type="checkbox" ${allInGroup ? 'checked' : ''} onchange="toggleGroupSel(${kArg},this.checked)" title="Pilih semua di ${esc(countryTitle(k))}"></th><th>Nama</th><th>Browser</th><th>IP / Negara</th><th>Fingerprint</th><th>Status</th><th></th></tr></thead>
+            <tbody>${items.map(profileRow).join('')}</tbody>
+          </table>` : `<div class="cg-empty">Belum ada profil di ${esc(countryTitle(k))}. <button style="margin-left:8px" onclick="newProfileIn(${kArg})">+ Buat ${esc(countryTitle(k))}</button></div>`}
+        </div>
+      </div>`;
+    }).join('');
+  }
+  updateSel();
+}
 
 async function refresh() {
   profiles = await api('/api/profiles');
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
-  const tb = $('#list');
-  if (!profiles.length) tb.innerHTML = '<tr><td colspan="7" class="empty">Belum ada profil.</td></tr>';
-  else tb.innerHTML = profiles.map((p) => `
-    <tr>
-      <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
-      <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-        <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
-      <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
-      <td id="ip-${p.id}">${ipCell(p)}</td>
-      <td>${fpCell(p)}</td>
-      <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
-      <td class="act">
-        ${p.running || p.timer ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
-        <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)}` : ''}</button>
-        <button class="sec" onclick="edit('${p.id}')">Edit</button>
-      </td>
-    </tr>`).join('');
-  updateSel();
+  renderDashboard();
 }
 function gpuName(r) {
   const m = /ANGLE \([^,]*,\s*(.*?)(?:\s+Direct3D|\s*\/PCIe|,\s*OpenGL|\s*\(|,|\))/.exec(r || '');
@@ -336,13 +538,24 @@ function timerInfo(p) {
 }
 const osLabel = (p) => ({ Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux' }[p.platform] || p.platform || 'default');
 
-function toggleSel(id, on) { on ? selected.add(id) : selected.delete(id); updateSel(); }
+function toggleSel(id, on) { on ? selected.add(id) : selected.delete(id); renderDashboard(); }
+function toggleGroupSel(code, on) {
+  const { map } = getGroupedProfiles();
+  for (const p of (map.get(code) || [])) { on ? selected.add(p.id) : selected.delete(p.id); }
+  renderDashboard();
+}
 function updateSel() {
+  const vis = visibleProfiles();
   $('#selCnt').textContent = `${selected.size} profil dipilih`;
-  $('#selAll').checked = profiles.length > 0 && selected.size === profiles.length;
+  $('#selAll').checked = vis.length > 0 && vis.every((p) => selected.has(p.id));
   document.querySelectorAll('[data-bulk]').forEach((b) => { b.disabled = !selected.size; });
 }
-$('#selAll').onchange = (e) => { selected.clear(); if (e.target.checked) profiles.forEach((p) => selected.add(p.id)); refresh(); };
+$('#selAll').onchange = (e) => {
+  const vis = visibleProfiles();
+  if (e.target.checked) vis.forEach((p) => selected.add(p.id));
+  else vis.forEach((p) => selected.delete(p.id));
+  renderDashboard();
+};
 
 async function act(id, a) { try { await api(`/api/profiles/${id}/${a}`, 'POST'); } catch (e) { alert(e.message); } refresh(); }
 
@@ -351,7 +564,8 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   const ids = [...selected], kind = b.dataset.bulk;
   if (!ids.length) return;
   try {
-    if (kind === 'clone') {
+    if (kind === 'country') { countryDlg(ids); return; }
+    else if (kind === 'clone') {
       const r = await api('/api/profiles/clone', 'POST', { ids });
       alert(`${r.cloned} profil di-clone (pengaturan, cookies & data browser disalin).`);
       selected.clear();
@@ -441,7 +655,6 @@ $('#pxOk').onclick = async () => {
 };
 
 // ---- IP / Negara ----
-const flag = (cc) => cc && /^[A-Z]{2}$/i.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '🌐';
 const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s} dtk lalu` : s < 3600 ? `${Math.round(s / 60)} mnt lalu` : `${Math.round(s / 3600)} jam lalu`; };
 const checking = new Set();
 function ipCell(p) {
@@ -458,11 +671,13 @@ function ipCell(p) {
 async function checkIp(id) {
   if (checking.has(id)) return;
   checking.add(id); const cell = $('#ip-' + id); const p = profiles.find((x) => x.id === id);
+  const prevC = p ? profileCountry(p) : '';
   if (cell && p) cell.innerHTML = ipCell(p);
   try { const r = await api(`/api/profiles/${id}/check`, 'POST'); if (p) p.lastCheck = r; }
   catch (e) { if (p) p.lastCheck = { ok: false, error: e.message, at: new Date().toISOString() }; }
   checking.delete(id);
-  const c2 = $('#ip-' + id); if (c2 && p) c2.innerHTML = ipCell(p);
+  if (p && profileCountry(p) !== prevC) renderDashboard();
+  else { const c2 = $('#ip-' + id); if (c2 && p) c2.innerHTML = ipCell(p); }
 }
 async function checkAll() {
   const btn = $('#checkAllBtn'); btn.disabled = true;
@@ -576,6 +791,7 @@ async function edit(id) {
   $('#proxyResult').textContent = '';
   if (id) {
     const p = profiles.find((x) => x.id === id);
+    fillCountrySelect(p.country || '');
     for (const el of $('#form').elements) {
       if (!el.name) continue;
       const v = p[el.name] ?? DEFAULTS[el.name];
@@ -586,6 +802,9 @@ async function edit(id) {
     $('#proxyLine').value = formatProxy(p);
     syncMode(); showUA(); updateOsNote();
   } else {
+    const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
+    pendingCountry = null;
+    fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; syncMode();
     fill({ width: 1366, height: 768 });
     $('#dlg').showModal(); updateCookiePanel();
@@ -594,7 +813,7 @@ async function edit(id) {
   }
   $('#dlg').showModal(); updateCookiePanel();
 }
-$('#newBtn').onclick = () => edit(null);
+$('#newBtn').onclick = () => { pendingCountry = null; edit(null); };
 $('#cancel').onclick = () => $('#dlg').close();
 $('#form').onsubmit = async (e) => {
   e.preventDefault();
@@ -615,8 +834,10 @@ $('#form').onsubmit = async (e) => {
     try { r = await runProxyCheck(px); } catch (err) { r = { ok: false, error: err.message }; }
     showResult(r); save.disabled = false;
     if (!r.ok && !await askConfirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
+    if (!body.country && r.ok && r.country) body.country = r.country;
   } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; }
   await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
+  if (body.country) { collapsedGroups.delete(body.country); saveCollapsed(); }
   $('#dlg').close(); refresh();
 };
 
