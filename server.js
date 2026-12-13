@@ -265,6 +265,17 @@ async function launch(profile) {
   const eff = { ...profile };
   const { proxy, cleanup } = await resolveProxy(profile);
   let ctx;
+  const normUrl = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+    return 'https://' + s;
+  };
+  const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
+  const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.map(normUrl).filter(isRestorableUrl) : [];
+  const startUrl = normUrl(profile.startUrl);
+  const restoreUrls = savedUrls.length ? savedUrls : (startUrl ? [startUrl] : []);
+  let isSmallApp = false;
   try {
     let geo = null;
     // GPS, timezone & bahasa SELALU mengikuti IP (proxy, atau IP asli bila direct).
@@ -287,18 +298,7 @@ async function launch(profile) {
     };
     if (eff.userAgent) opts.userAgent = eff.userAgent;
     // Ukuran jendela custom, atau mengikuti layar desktop
-    const normUrl = (raw) => {
-      const s = String(raw || '').trim();
-      if (!s) return '';
-      if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
-      return 'https://' + s;
-    };
-    const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
-    const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.map(normUrl).filter(isRestorableUrl) : [];
-    const startUrl = normUrl(profile.startUrl);
-    const restoreUrls = savedUrls.length ? savedUrls : (startUrl ? [startUrl] : []);
     const w = Number(eff.winWidth), h = Number(eff.winHeight);
-    let isSmallApp = false;
     if (w > 0 && h > 0) {
       // Tanpa skala: isi halaman tetap ukuran normal (tidak ikut mengecil).
       // Chrome/Edge punya lebar minimum jendela (~500px di Windows). Untuk jendela yang lebih kecil
