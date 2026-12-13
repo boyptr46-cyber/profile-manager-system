@@ -306,7 +306,7 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
-api('/api/info').then((i) => { if ((i.version || 0) < 3) $('#oldSrv').style.display = 'block'; }).catch(() => {});
+api('/api/info').then((i) => { if ((i.version || 0) < 4) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
 const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true, onMinutes: 600, offMinutes: 300 };
 
@@ -617,7 +617,7 @@ function urlDlg(ids) {
       const urls = clear ? [] : txt.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       const r = await api('/api/profiles/url', 'POST', { ids, clear, urls });
       close();
-      toast(`✅ ${r.updated} profil diperbarui (${clear ? 'URL dikosongkan' : 'URL diterapkan'}).`);
+      toast(`✅ ${r.updated} profil diperbarui (${clear ? 'URL dikosongkan' : 'URL diterapkan'}${r.navigated ? `, ${r.navigated} profil berjalan langsung dibuka` : ''}).`);
       refresh();
     } catch (err) { alert(err.message); }
   };

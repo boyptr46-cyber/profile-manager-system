@@ -598,7 +598,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '200mb' }));
 app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
-const SERVER_VERSION = 3;
+const SERVER_VERSION = 4;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
@@ -783,22 +783,38 @@ const normStartUrl = (raw) => {
   return 'https://' + s;
 };
 
-app.post('/api/profiles/url', (req, res) => {
+app.post('/api/profiles/url', async (req, res) => {
   const list = load(), ids = idsOf(req);
   const clear = !!(req.body && req.body.clear);
   const urls = Array.isArray(req.body && req.body.urls) ? req.body.urls.map(normStartUrl).filter(Boolean) : [];
   if (!clear && !urls.length) return res.status(400).json({ error: 'Isi minimal satu URL' });
-  let n = 0;
+  let n = 0, navigated = 0;
   for (const id of ids) {
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) continue;
-    list[i].startUrl = clear ? '' : urls[n % urls.length];
+    const url = clear ? '' : urls[n % urls.length];
+    list[i].startUrl = url;
     delete list[i].lastUrls;
-    if (running.has(id)) running.get(id).skipSaveUrls = true;
+    if (running.has(id)) {
+      const ctx = running.get(id);
+      if (clear) {
+        ctx.skipSaveUrls = true;
+      } else {
+        ctx.skipSaveUrls = false;
+        ctx.lastUrls = [url];
+        navigated++;
+        (async () => {
+          try {
+            const pg = ctx.pages()[0] || (await ctx.newPage());
+            await pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+          } catch (e) { console.error('bulk goto', url, e && e.message); }
+        })();
+      }
+    }
     n++;
   }
   save(list);
-  res.json({ updated: n });
+  res.json({ updated: n, navigated });
 });
 
 app.post('/api/profiles', (req, res) => {
