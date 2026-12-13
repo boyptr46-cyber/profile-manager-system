@@ -287,9 +287,16 @@ async function launch(profile) {
     };
     if (eff.userAgent) opts.userAgent = eff.userAgent;
     // Ukuran jendela custom, atau mengikuti layar desktop
+    const normUrl = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+      return 'https://' + s;
+    };
     const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
-    const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.filter(isRestorableUrl) : [];
-    const restoreUrls = savedUrls.length ? savedUrls : (profile.startUrl ? [profile.startUrl] : []);
+    const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.map(normUrl).filter(isRestorableUrl) : [];
+    const startUrl = normUrl(profile.startUrl);
+    const restoreUrls = savedUrls.length ? savedUrls : (startUrl ? [startUrl] : []);
     const w = Number(eff.winWidth), h = Number(eff.winHeight);
     let isSmallApp = false;
     if (w > 0 && h > 0) {
@@ -349,7 +356,7 @@ async function launch(profile) {
           await s.send('Emulation.setUserAgentOverride', { userAgent: eff.userAgent, acceptLanguage: `${eff.locale},${lang};q=0.9`, platform: eff.platform, userAgentMetadata: uaMeta });
         } catch (e) {}
       };
-      ctx.pages().forEach(applyUA);
+      await Promise.all(ctx.pages().map(applyUA));
       ctx.on('page', applyUA);
     }
     ctx.saveCookies = profile.saveCookies !== false;
@@ -369,6 +376,7 @@ async function launch(profile) {
   // Simpan daftar tab terakhir & cookies secara berkala dan setiap halaman berpindah/ditutup,
   // supaya saat profil ditutup (baik lewat tombol Stop maupun X) dan dibuka lagi, tidak blank & cookies tetap utuh.
   const persistLastUrls = (urls) => {
+    if (ctx.skipSaveUrls) return;
     const clean = [...new Set((urls || []).filter((u) => /^https?:\/\//i.test(String(u || ''))))].slice(0, 20);
     if (!clean.length) return;
     const list = load(), i = list.findIndex((x) => x.id === profile.id);
@@ -384,6 +392,7 @@ async function launch(profile) {
     ckDebounce = setTimeout(() => { ckDebounce = null; saveCookiesNow(profile.id); }, 2000);
   };
   const captureUrls = () => {
+    if (ctx.skipSaveUrls) return;
     try {
       const cur = ctx.pages().map((pg) => pg.url()).filter((u) => /^https?:\/\//i.test(String(u || '')));
       if (cur.length) { ctx.lastUrls = cur; persistLastUrls(cur); }
@@ -406,12 +415,28 @@ async function launch(profile) {
   });
 
   // Pulihkan tab terakhir yang terbuka sebelum ditutup (atau URL awal jika belum ada riwayat tab)
+  const openUrl = async (pg, u) => {
+    try { await pg.goto(u, { waitUntil: 'domcontentloaded', timeout: 60000 }); }
+    catch (e) {
+      if (/ERR_ABORTED/i.test(String(e && e.message))) {
+        await new Promise((r) => setTimeout(r, 400));
+        await pg.goto(u, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((err) => console.error('goto', u, err.message));
+      } else {
+        console.error('goto', u, e && e.message);
+      }
+    }
+  };
   const firstPage = ctx.pages()[0] || (await ctx.newPage());
-  if (restoreUrls.length && !isSmallApp) {
-    firstPage.goto(restoreUrls[0]).catch(() => {});
-    for (let idx = 1; idx < restoreUrls.length; idx++) {
-      const u = restoreUrls[idx];
-      ctx.newPage().then((pg) => pg.goto(u).catch(() => {})).catch(() => {});
+  if (restoreUrls.length) {
+    const cur = firstPage.url();
+    if (!cur || cur === 'about:blank' || !isRestorableUrl(cur)) {
+      openUrl(firstPage, restoreUrls[0]);
+    }
+    if (!isSmallApp) {
+      for (let idx = 1; idx < restoreUrls.length; idx++) {
+        const u = restoreUrls[idx];
+        ctx.newPage().then((pg) => openUrl(pg, u)).catch(() => {});
+      }
     }
   }
   return ctx;
@@ -751,10 +776,17 @@ app.post('/api/profiles/country', (req, res) => {
   res.json({ updated });
 });
 
+const normStartUrl = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+  return 'https://' + s;
+};
+
 app.post('/api/profiles/url', (req, res) => {
   const list = load(), ids = idsOf(req);
   const clear = !!(req.body && req.body.clear);
-  const urls = Array.isArray(req.body && req.body.urls) ? req.body.urls.map((u) => String(u || '').trim()).filter(Boolean) : [];
+  const urls = Array.isArray(req.body && req.body.urls) ? req.body.urls.map(normStartUrl).filter(Boolean) : [];
   if (!clear && !urls.length) return res.status(400).json({ error: 'Isi minimal satu URL' });
   let n = 0;
   for (const id of ids) {
@@ -762,6 +794,7 @@ app.post('/api/profiles/url', (req, res) => {
     if (i < 0) continue;
     list[i].startUrl = clear ? '' : urls[n % urls.length];
     delete list[i].lastUrls;
+    if (running.has(id)) running.get(id).skipSaveUrls = true;
     n++;
   }
   save(list);
@@ -779,6 +812,7 @@ app.post('/api/profiles', (req, res) => {
     ...pick(req.body),
   };
   if ('country' in p) p.country = normCountry(p.country);
+  if ('startUrl' in p) p.startUrl = normStartUrl(p.startUrl);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -791,7 +825,11 @@ app.put('/api/profiles/:id', (req, res) => {
   if (i < 0) return res.status(404).json({ error: 'Not found' });
   const patch = pick(req.body);
   if ('country' in patch) patch.country = normCountry(patch.country);
-  if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) delete list[i].lastUrls;
+  if ('startUrl' in patch) patch.startUrl = normStartUrl(patch.startUrl);
+  if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) {
+    delete list[i].lastUrls;
+    if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;
+  }
   list[i] = { ...list[i], ...patch };
   save(list);
   res.json(withStatus(list[i]));
