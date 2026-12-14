@@ -742,7 +742,7 @@ $('#updBtn').onclick = async () => {
 };
 
 // ---- Backup / Restore ----
-$('#backupBtn').onclick = () => { location.href = '/api/backup'; };
+$('#backupBtn').onclick = () => { toast('⬇ Menyimpan file backup ke folder Downloads…'); location.href = '/api/backup'; };
 $('#restoreBtn').onclick = () => $('#restoreFile').click();
 $('#restoreFile').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';

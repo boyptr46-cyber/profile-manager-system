@@ -2,6 +2,7 @@ const express = require('express');
 const { chromium, request } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const ProxyChain = require('proxy-chain');
 
@@ -1018,10 +1019,22 @@ async function openUi(ownsServer) {
   if (process.env.NO_UI === '1') return;
   try {
     uiCtx = await chromium.launchPersistentContext(path.join(DATA_DIR, 'ui-window'), {
-      headless: false, viewport: null,
+      headless: false, viewport: null, acceptDownloads: true,
       ignoreDefaultArgs: ['--enable-automation'],
       args: [`--app=http://127.0.0.1:${PORT}`, '--window-size=1320,860'],
     });
+    // Playwright menyimpan unduhan di folder sementara lalu menghapusnya saat ditutup.
+    // Tangkap semua unduhan di jendela aplikasi (Backup / Export cookies) dan simpan langsung ke folder Downloads.
+    const dlDir = path.join(os.homedir(), 'Downloads');
+    const bindDownload = (pg) => pg.on('download', async (dl) => {
+      try {
+        fs.mkdirSync(dlDir, { recursive: true });
+        const name = dl.suggestedFilename() || `profile-manager-${Date.now()}.json`;
+        await dl.saveAs(path.join(dlDir, name));
+      } catch (e) { console.error('Gagal menyimpan unduhan:', e.message); }
+    });
+    uiCtx.pages().forEach(bindDownload);
+    uiCtx.on('page', bindDownload);
     // Jendela aplikasi ditutup -> server (dan semua profil) ikut berhenti.
     uiCtx.on('close', () => (ownsServer ? shutdown() : process.exit(0)));
   } catch (e) {

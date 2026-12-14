@@ -15,6 +15,22 @@ if errorlevel 1 (
   exit /b 1
 )
 
+if not exist data mkdir data
+
+REM Cek & unduh pembaruan otomatis dari GitHub (tidak menyentuh folder data/ & node_modules/)
+if not exist update.js (
+  echo Mengunduh skrip pembaruan otomatis...
+  curl -fsSL https://raw.githubusercontent.com/boyptr46-cyber/profile-manager-system/main/update.js -o update.js >nul 2>nul
+)
+if exist update.js (
+  node update.js
+  if errorlevel 10 (
+    echo Memperbarui paket npm...
+    call npm install
+    if errorlevel 1 goto :err
+  )
+)
+
 if not exist node_modules (
   title Profile Manager - instalasi pertama
   echo Memasang paket npm ^(sekali saja^)...
@@ -26,7 +42,6 @@ REM Dijalankan setiap kali; cepat bila Chromium sudah terpasang
 call npx playwright install chromium
 if errorlevel 1 goto :err
 
-if not exist data mkdir data
 REM Jalankan server tersembunyi lalu tutup jendela ini
 wscript //nologo "%~dp0hidden.vbs"
 exit /b 0
