@@ -25,7 +25,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes',
+  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -698,11 +698,20 @@ app.post('/api/proxy/check', async (req, res) => {
 });
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ---------- Timer profil: jalan N menit, jeda M menit, lalu jalan lagi ----------
+// ---------- Timer profil: jalan N menit, jeda M menit, ulangi sebanyak loopCount (0 = tak terbatas) lalu OFF ----------
 const minutes = (v, def) => (Number(v) > 0 ? Number(v) : def) * 60000;
-function startTimer(p) {
-  if (p.timerOn) timers.set(p.id, { phase: 'on', until: Date.now() + minutes(p.onMinutes, 600) });
-  else timers.delete(p.id);
+const normLoops = (v) => Math.max(0, Math.floor(Number(v) || 0));
+function startTimer(p, loop = 1) {
+  if (p.timerOn) {
+    timers.set(p.id, {
+      phase: 'on',
+      until: Date.now() + minutes(p.onMinutes, 600),
+      loop: Math.max(1, Number(loop) || 1),
+      maxLoops: normLoops(p.loopCount),
+    });
+  } else {
+    timers.delete(p.id);
+  }
 }
 async function timerTick() {
   for (const [id, t] of timers) {
@@ -718,11 +727,20 @@ async function timerTick() {
         if (timers.get(id) !== t) continue;
         await running.get(id)?.close().catch(() => {});
         running.delete(id);
-        t.phase = 'off'; t.until = Date.now() + minutes(p.offMinutes, 300);
+        const maxLoops = normLoops(p.loopCount);
+        const curLoop = t.loop || 1;
+        if (maxLoops > 0 && curLoop >= maxLoops) {
+          // Semua looping selesai -> OFF otomatis
+          timers.delete(id);
+        } else {
+          t.phase = 'off';
+          t.until = Date.now() + minutes(p.offMinutes, 300);
+          t.maxLoops = maxLoops;
+        }
       } else {
         if (!running.has(id)) await launch(p);
         if (timers.get(id) !== t) { await running.get(id)?.close().catch(() => {}); running.delete(id); continue; } // di-Stop saat sedang menyala
-        startTimer(p);
+        startTimer(p, (t.loop || 1) + 1);
       }
     } catch (e) {
       console.error('Timer', p.name, e.message);
@@ -787,13 +805,14 @@ app.post('/api/profiles/timer', (req, res) => {
     p.timerOn = !!req.body.timerOn;
     p.onMinutes = Number(req.body.onMinutes) || 600;
     p.offMinutes = Number(req.body.offMinutes) || 300;
+    p.loopCount = normLoops(req.body.loopCount);
   }
   save(list);
   for (const p of chosen) {
     const t = timers.get(p.id);
     if (!p.timerOn) timers.delete(p.id);
-    else if (running.has(p.id)) startTimer(p); // langsung berlaku
-    else if (t) timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) });
+    else if (running.has(p.id)) startTimer(p, (t && t.loop) || 1); // langsung berlaku
+    else if (t) timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300), loop: t.loop || 1, maxLoops: p.loopCount });
   }
   res.json({ updated: chosen.length });
 });

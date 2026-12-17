@@ -187,6 +187,7 @@
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
     <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
     <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
+    <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
 
     <h3>Cookies</h3>
     <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
@@ -245,8 +246,9 @@ function timerDlg(ids) {
       <label style="width:50%">Nyala (menit)<input type="number" min="1" value="${esc((p && p.onMinutes) || 600)}"></label>
       <label style="width:50%">Jeda (menit)<input type="number" min="1" value="${esc((p && p.offMinutes) || 300)}"></label>
     </div>
+    <label style="margin-top:10px">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input type="number" min="0" value="${esc((p && p.loopCount) || 0)}"></label>
     <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></div>`;
-  const [on, onM, offM] = d.querySelectorAll('input');
+  const [on, onM, offM, loops] = d.querySelectorAll('input');
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
     const v = e.target.dataset.v;
@@ -254,7 +256,7 @@ function timerDlg(ids) {
     close();
     if (v !== '1') return;
     try {
-      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value });
+      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value, loopCount: loops.value });
       toast(on.checked ? '✅ Timer disimpan. Profil yang belum jalan: klik Start.' : '✅ Timer dimatikan.');
     } catch (err) { alert(err.message); }
     refresh();
@@ -309,7 +311,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 4) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true, onMinutes: 600, offMinutes: 300 };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0 };
 
 // ---- Tema ----
 const themeSel = $('#themeSel');
@@ -471,7 +473,7 @@ function profileRow(p) {
     <td class="act">
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="act('${p.id}','manual-login')" title="Buka Chrome normal tanpa otomatisasi khusus untuk login akun Google (tutup jendela setelah selesai login, lalu klik Start)">🔑 Login</button>` : ''}
-      <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)}` : ''}</button>
+      <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
     </td>
   </tr>`;
@@ -547,8 +549,12 @@ function timerInfo(p) {
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">🕒 Buka: <b data-since="${p.startedAt}">${fmtDur(Date.now() - p.startedAt)}</b></div>`);
   }
   if (p.timer) {
-    const lbl = p.timer.phase === 'on' ? 'Jeda dalam' : 'Nyala lagi';
-    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">⏳ ${lbl}: <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b></div>`);
+    const loop = p.timer.loop || 1;
+    const maxL = p.timer.maxLoops || 0;
+    const isLast = p.timer.phase === 'on' && maxL > 0 && loop >= maxL;
+    const lbl = p.timer.phase === 'on' ? (isLast ? 'OFF dalam' : 'Jeda dalam') : 'Nyala lagi';
+    const loopTxt = maxL > 0 ? `Loop ${loop}/${maxL}` : `Loop ${loop}/∞`;
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">⏳ ${lbl}: <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b> · ${loopTxt}</div>`);
   }
   return parts.join('');
 }
