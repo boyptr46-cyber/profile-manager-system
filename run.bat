@@ -31,15 +31,15 @@ if exist update.js (
   )
 )
 
-if not exist node_modules (
-  title Profile Manager - instalasi pertama
-  echo Memasang paket npm ^(sekali saja^)...
+if not exist node_modules\playwright (
+  title Profile Manager - instalasi paket
+  echo Memasang paket npm...
   call npm install
   if errorlevel 1 goto :err
 )
 
 REM Dijalankan setiap kali; cepat bila Chromium sudah terpasang
-call npx playwright install chromium
+call node_modules\.bin\playwright.cmd install chromium
 if errorlevel 1 goto :err
 
 REM Jalankan server tersembunyi lalu tutup jendela ini
