@@ -82,6 +82,28 @@
   .cg-acts { display:flex; gap:6px; align-items:center; }
   .cg-acts button { padding:5px 10px; font-size:12px; }
   .cg-empty { text-align:center; padding:26px; color:var(--mut); }
+  #dlg { width:720px; max-width:95vw; max-height:88vh; padding:0; overflow:hidden; }
+  #dlg #form { display:flex; flex-direction:column; gap:0; max-height:88vh; }
+  .edlg-hdr { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 18px; background:var(--bg2); border-bottom:1px solid var(--line); flex:none; }
+  .edlg-title { font-weight:600; font-size:15px; display:flex; align-items:center; gap:8px; min-width:0; }
+  .edlg-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .edlg-body { display:grid; grid-template-columns:180px 1fr; flex:1; min-height:330px; overflow:hidden; }
+  .edlg-nav { background:var(--bg2); border-right:1px solid var(--line); padding:10px 8px; display:flex; flex-direction:column; gap:4px; overflow-y:auto; }
+  .edlg-nav button { background:transparent; color:var(--mut); border:0; text-align:left; padding:8px 10px; border-radius:8px; font-size:13px; font-weight:500; display:flex; align-items:center; gap:8px; transform:none; }
+  .edlg-nav button:hover { background:var(--hover); color:var(--txt); filter:none; transform:none; }
+  .edlg-nav button.active { background:linear-gradient(135deg,var(--acc),var(--acc2)); color:#fff; font-weight:600; }
+  .edlg-main { padding:16px 18px; overflow-y:auto; }
+  .edlg-pane { display:none; grid-template-columns:1fr 1fr; gap:11px; align-content:start; }
+  .edlg-pane.active { display:grid; }
+  .edlg-pane h3 { margin:0 0 2px; font-size:13px; }
+  .edlg-adv { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--bg); }
+  .edlg-adv summary { cursor:pointer; font-size:12px; color:var(--mut); font-weight:600; user-select:none; }
+  .edlg-adv-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
+  .edlg-ftr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); flex:none; }
+  @media (max-width:620px) {
+    .edlg-body { grid-template-columns:1fr; }
+    .edlg-nav { flex-direction:row; border-right:0; border-bottom:1px solid var(--line); overflow-x:auto; white-space:nowrap; padding:8px; }
+  }
 </style>
 </head>
 <body>
@@ -127,85 +149,130 @@
 
 <dialog id="dlg">
   <form id="form">
-    <h3>Umum</h3>
-    <label>Nama (jadi label di jendela browser)<input name="name" required></label>
-    <label>Negara / Grup
-      <select name="country" id="countrySel"></select>
-    </label>
-    <label class="full">URL awal (bisa lebih dari 1, satu URL per baris)<textarea name="startUrl" rows="2" placeholder="https://music.youtube.com&#10;https://open.spotify.com"></textarea></label>
-    <label class="full">Catatan<textarea name="notes" rows="2"></textarea></label>
-
-    <h3>Browser &amp; Fingerprint
-      <span style="display:flex;gap:6px;align-items:center">
-        <select name="browser" id="browserSel">
-          <option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="opera">Opera</option>
-        </select>
-        <select name="os" id="osSel"><option value="">OS komputer ini (disarankan)</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option><option value="android">📱 Android (Mobile)</option><option value="ios">📱 iPhone (iOS)</option></select>
-        <button type="button" class="sec" id="randBtn">🎲 Acak</button>
-      </span>
-    </h3>
-    <div id="osNote" class="note" style="display:none;border-color:var(--warn)"></div>
-    <div class="ua" id="uaPrev"></div>
-    <input type="hidden" name="seed"><input type="hidden" name="userAgent"><input type="hidden" name="platform">
-    <label>Resolusi (W x H)
-      <span style="display:flex;gap:6px"><input name="width" type="number" style="width:50%"><input name="height" type="number" style="width:50%"></span>
-    </label>
-    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="followScreen" type="checkbox"> Resolusi ikuti layar desktop</label>
-    <label>Ukuran jendela (W x H, kosong = ikut resolusi)
-      <span style="display:flex;gap:6px"><input name="winWidth" type="number" min="200" placeholder="400" style="width:50%"><input name="winHeight" type="number" min="100" placeholder="200" style="width:50%"></span>
-    </label>
-    <label>Zoom halaman (25–200%, kosong = 100%)<input name="zoom" type="number" min="25" max="200" placeholder="100"></label>
-    <label>CPU cores<input name="hardwareConcurrency" type="number"></label>
-    <label>RAM (GB)<input name="deviceMemory" type="number"></label>
-    <label>WebGL vendor<input name="webglVendor"></label>
-    <label>WebGL renderer<input name="webglRenderer"></label>
-    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="canvasNoise" type="checkbox" checked> Canvas noise</label>
-    <label>WebRTC
-      <select name="webrtcMode">
-        <option value="proxy">Lewat proxy (aman, disarankan)</option>
-        <option value="block">Matikan WebRTC</option>
-        <option value="real">Biarkan (IP asli bisa bocor)</option>
-      </select>
-    </label>
-    <div class="note">📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> (proxy, atau IP asli bila Direct). Dideteksi setiap profil di-Start.</div>
-
-    <h3>Koneksi</h3>
-    <label>Mode
-      <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
-    </label>
-    <label id="proxyBox">Proxy (satu kolom)
-      <input id="proxyLine" autocomplete="off" placeholder="ip:port:user:password   (socks5:// di depan untuk SOCKS5)">
-    </label>
-    <div class="full" style="display:flex;gap:10px;align-items:center">
-      <button type="button" class="sec" id="checkProxyBtn">🔍 Cek koneksi</button>
-      <span id="proxyResult" class="mut"></span>
+    <div class="edlg-hdr">
+      <div class="edlg-title"><span id="dlgTitle">Edit Profil</span><span id="dlgSub" class="mut" style="font-weight:400"></span></div>
+      <button type="button" class="sec" id="dlgClose" style="padding:4px 9px">✕</button>
     </div>
-    <label class="full" id="killRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
-      <input name="killSwitch" type="checkbox" checked style="margin-top:3px">
-      <span>🛡 Kill switch: hentikan profil otomatis jika proxy mati<div class="mut">Dicek tiap 15 dtk; 2× gagal berturut-turut → profil di-Stop (cookies disimpan). Tidak berlaku untuk mode Direct.</div></span>
-    </label>
 
-    <h3>Timer</h3>
-    <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
-    <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
-    <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
-    <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
+    <div class="edlg-body">
+      <div class="edlg-nav" id="edlgNav">
+        <button type="button" data-etab="umum" class="active">📋 Umum</button>
+        <button type="button" data-etab="browser">🖥 Browser &amp; FP</button>
+        <button type="button" data-etab="koneksi">🛡 Koneksi / Proxy</button>
+        <button type="button" data-etab="timer">⏱ Timer</button>
+        <button type="button" data-etab="cookies">🍪 Cookies &amp; Ekstensi</button>
+      </div>
 
-    <h3>Cookies</h3>
-    <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
-      <input name="saveCookies" type="checkbox" checked style="margin-top:3px">
-      <span>Simpan cookies profil ini otomatis<div class="mut">Disimpan tiap 10 detik &amp; saat Stop, dipulihkan saat Start.</div></span>
-    </label>
-    <div class="full" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <span id="ckInfo" class="mut" style="margin-right:auto">Simpan profil dulu untuk mengelola cookies.</span>
-      <button type="button" class="sec" id="ckExport">⬇ Export</button>
-      <button type="button" class="sec" id="ckImport">⬆ Import</button>
-      <button type="button" class="sec" id="ckClear">🗑 Hapus</button>
-      <select id="ckCopyTo" style="max-width:160px"><option value="">Salin ke profil…</option></select>
-      <button type="button" class="sec" id="ckCopy">📋 Salin</button>
-      <input type="file" id="ckFile" accept=".json,.txt,application/json,text/plain" style="display:none">
+      <div class="edlg-main">
+        <!-- Pane 1: Umum -->
+        <div class="edlg-pane active" data-epane="umum">
+          <h3>Umum</h3>
+          <label>Nama (jadi label di jendela browser)<input name="name" required></label>
+          <label>Negara / Grup
+            <select name="country" id="countrySel"></select>
+          </label>
+          <label class="full">URL awal (bisa lebih dari 1, satu URL per baris)<textarea name="startUrl" rows="3" placeholder="https://music.youtube.com&#10;https://open.spotify.com"></textarea></label>
+          <label class="full">Catatan<textarea name="notes" rows="2"></textarea></label>
+        </div>
+
+        <!-- Pane 2: Browser & Fingerprint -->
+        <div class="edlg-pane" data-epane="browser">
+          <h3>Browser &amp; Fingerprint
+            <span style="display:flex;gap:6px;align-items:center">
+              <select name="browser" id="browserSel">
+                <option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="opera">Opera</option>
+              </select>
+              <select name="os" id="osSel"><option value="">OS komputer ini</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option><option value="android">📱 Android (Mobile)</option><option value="ios">📱 iPhone (iOS)</option></select>
+              <button type="button" class="sec" id="randBtn">🎲 Acak</button>
+            </span>
+          </h3>
+          <div id="osNote" class="note" style="display:none;border-color:var(--warn)"></div>
+          <div class="ua" id="uaPrev"></div>
+          <input type="hidden" name="seed"><input type="hidden" name="userAgent"><input type="hidden" name="platform">
+          <label>Resolusi (W x H)
+            <span style="display:flex;gap:6px"><input name="width" type="number" style="width:50%"><input name="height" type="number" style="width:50%"></span>
+          </label>
+          <label>Ukuran jendela (W x H, kosong = ikut resolusi)
+            <span style="display:flex;gap:6px"><input name="winWidth" type="number" min="200" placeholder="400" style="width:50%"><input name="winHeight" type="number" min="100" placeholder="200" style="width:50%"></span>
+          </label>
+          <label>Zoom halaman (25–200%, kosong = 100%)<input name="zoom" type="number" min="25" max="200" placeholder="100"></label>
+          <label>WebRTC
+            <select name="webrtcMode">
+              <option value="proxy">Lewat proxy (aman, disarankan)</option>
+              <option value="block">Matikan WebRTC</option>
+              <option value="real">Biarkan (IP asli bisa bocor)</option>
+            </select>
+          </label>
+          <label>CPU cores<input name="hardwareConcurrency" type="number"></label>
+          <label>RAM (GB)<input name="deviceMemory" type="number"></label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="followScreen" type="checkbox"> Resolusi ikuti layar desktop</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="canvasNoise" type="checkbox" checked> Canvas noise</label>
+          <details class="full edlg-adv">
+            <summary>WebGL vendor &amp; renderer (lanjutan)</summary>
+            <div class="edlg-adv-grid">
+              <label>WebGL vendor<input name="webglVendor"></label>
+              <label>WebGL renderer<input name="webglRenderer"></label>
+            </div>
+          </details>
+          <div class="note">📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> saat profil di-Start.</div>
+        </div>
+
+        <!-- Pane 3: Koneksi -->
+        <div class="edlg-pane" data-epane="koneksi">
+          <h3>Koneksi / Proxy</h3>
+          <label>Mode
+            <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
+          </label>
+          <label id="proxyBox">Proxy (satu kolom)
+            <input id="proxyLine" autocomplete="off" placeholder="ip:port:user:password   (socks5:// di depan untuk SOCKS5)">
+          </label>
+          <div class="full" style="display:flex;gap:10px;align-items:center">
+            <button type="button" class="sec" id="checkProxyBtn">🔍 Cek koneksi</button>
+            <span id="proxyResult" class="mut"></span>
+          </div>
+          <label class="full" id="killRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
+            <input name="killSwitch" type="checkbox" checked style="margin-top:3px">
+            <span>🛡 Kill switch: hentikan profil otomatis jika proxy mati<div class="mut">Dicek tiap 15 dtk; 2× gagal berturut-turut → profil di-Stop (cookies disimpan). Tidak berlaku untuk mode Direct.</div></span>
+          </label>
+        </div>
+
+        <!-- Pane 4: Timer -->
+        <div class="edlg-pane" data-epane="timer">
+          <h3>Timer &amp; Looping</h3>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
+          <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
+          <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
+          <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
+        </div>
+
+        <!-- Pane 5: Cookies & Ekstensi -->
+        <div class="edlg-pane" data-epane="cookies">
+          <h3>Cookies</h3>
+          <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
+            <input name="saveCookies" type="checkbox" checked style="margin-top:3px">
+            <span>Simpan cookies profil ini otomatis<div class="mut">Disimpan berkala &amp; saat Stop, dipulihkan saat Start.</div></span>
+          </label>
+          <div class="full" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span id="ckInfo" class="mut" style="margin-right:auto">Simpan profil dulu untuk mengelola cookies.</span>
+            <button type="button" class="sec" id="ckExport">⬇ Export</button>
+            <button type="button" class="sec" id="ckImport">⬆ Import</button>
+            <button type="button" class="sec" id="ckClear">🗑 Hapus</button>
+            <select id="ckCopyTo" style="max-width:160px"><option value="">Salin ke profil…</option></select>
+            <button type="button" class="sec" id="ckCopy">📋 Salin</button>
+            <input type="file" id="ckFile" accept=".json,.txt,application/json,text/plain" style="display:none">
+          </div>
+          <div id="profExtHost" class="full"></div>
+        </div>
+      </div>
     </div>
-    <div class="row"><button type="button" class="sec" id="cancel">Batal</button><button type="submit">Simpan</button></div>
+
+    <div class="edlg-ftr">
+      <span class="mut">Klik menu kiri untuk berpindah bagian</span>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="sec" id="cancel">Batal</button>
+        <button type="submit">Simpan</button>
+      </div>
+    </div>
   </form>
 </dialog>
 
@@ -909,12 +976,30 @@ async function randomize() {
 }
 $('#randBtn').onclick = randomize;
 
+function setEditTab(tab) {
+  document.querySelectorAll('#edlgNav [data-etab]').forEach((b) => b.classList.toggle('active', b.dataset.etab === tab));
+  document.querySelectorAll('#dlg [data-epane]').forEach((p) => p.classList.toggle('active', p.dataset.epane === tab));
+}
+$('#edlgNav').onclick = (e) => {
+  const b = e.target.closest('[data-etab]');
+  if (b) setEditTab(b.dataset.etab);
+};
+$('#dlgClose').onclick = () => $('#dlg').close();
+$('#form').addEventListener('invalid', (e) => {
+  const pane = e.target && e.target.closest ? e.target.closest('[data-epane]') : null;
+  if (pane && !pane.classList.contains('active')) setEditTab(pane.dataset.epane);
+}, true);
+
 async function edit(id) {
   editing = id;
   $('#form').reset();
   $('#proxyResult').textContent = '';
+  setEditTab('umum');
   if (id) {
     const p = profiles.find((x) => x.id === id);
+    const c = profileCountry(p);
+    $('#dlgTitle').textContent = `Edit Profil — ${p.name}`;
+    $('#dlgSub').textContent = `${c ? flag(c) + ' ' + countryName(c) + ' · ' : ''}${BR[p.browser] || p.browser || 'custom'}${p.zoom ? ' · ' + p.zoom + '%' : ''}`;
     fillCountrySelect(p.country || '');
     for (const el of $('#form').elements) {
       if (!el.name) continue;
@@ -928,6 +1013,8 @@ async function edit(id) {
   } else {
     const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
     pendingCountry = null;
+    $('#dlgTitle').textContent = 'Profil Baru';
+    $('#dlgSub').textContent = preset ? `${flag(preset)} ${countryName(preset)}` : '';
     fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; syncMode();
     fill({ width: 1366, height: 768 });

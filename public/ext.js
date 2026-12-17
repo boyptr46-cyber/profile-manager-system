@@ -235,7 +235,9 @@
   // Bagian "Ekstensi" di dialog edit profil
   const sec = document.createElement('div');
   sec.className = 'full'; sec.innerHTML = '<h3 style="margin:10px 0 8px">Ekstensi</h3><div id="profExt"></div>';
-  const form = $('#form'); form.insertBefore(sec, form.querySelector('.row'));
+  const host = $('#profExtHost');
+  if (host) host.appendChild(sec);
+  else { const form = $('#form'); form.insertBefore(sec, form.querySelector('.row')); }
   function renderProf(id) {
     const box = $('#profExt'); if (!box) return;
     const p = profiles.find((x) => x.id === id);
