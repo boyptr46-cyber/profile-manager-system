@@ -422,10 +422,10 @@ async function launch(profile) {
       opts.proxy = proxy;
       if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS); // cegah WebRTC membocorkan IP asli di luar proxy
     }
-    // Abaikan flag bawaan Playwright yang memblokir unduhan Widevine DRM (konten terproteksi seperti Spotify).
-    const ignore = ['--disable-component-update', '--disable-background-networking', '--disable-component-extensions-with-background-pages', '--enable-automation'];
+    // Abaikan flag bawaan Playwright yang memblokir Widevine DRM dan ekstensi (agar Chrome Web Store / ekstensi manual bisa dipasang & berjalan).
+    const ignore = ['--disable-component-update', '--disable-background-networking', '--disable-component-extensions-with-background-pages', '--enable-automation', '--disable-extensions'];
     const extArgs = extensionArgs(profile);
-    if (extArgs) { opts.args.push(...extArgs); ignore.push('--disable-extensions'); }
+    if (extArgs) opts.args.push(...extArgs);
     opts.ignoreDefaultArgs = ignore;
     const ch = resolveBrowserChannel(profile, extArgs);
     if (ch) opts.channel = ch;
