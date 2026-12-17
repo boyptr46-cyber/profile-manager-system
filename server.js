@@ -427,10 +427,17 @@ async function launch(profile) {
     const extArgs = extensionArgs(profile);
     if (extArgs) { opts.args.push(...extArgs); ignore.push('--disable-extensions'); }
     opts.ignoreDefaultArgs = ignore;
-    // Pilihan browser = browser asli yang dibuka. Chrome resmi mengabaikan --load-extension,
-    // jadi profil Chrome yang memakai ekstensi tetap dibuka dengan Chromium.
+    const hasEdge = process.platform === 'win32' && [
+      path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(process.env.ProgramFiles || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    ].some((p) => p && fs.existsSync(p));
+    // Pilihan browser = browser asli yang dibuka agar Widevine DRM (Spotify, dll.) & codec AAC aktif.
+    // Chrome resmi menolak --load-extension, jadi profil dengan ekstensi dialihkan ke Microsoft Edge
+    // (mendukung ekstensi sekaligus Widevine DRM) bila tersedia di Windows, bukan Chromium/Chrome-for-Testing.
     if (profile.browser === 'edge') opts.channel = 'msedge';
+    else if (extArgs && hasEdge) opts.channel = 'msedge';
     else if (profile.browser === 'chrome' && !extArgs) opts.channel = 'chrome';
+    else if (!extArgs && hasEdge) opts.channel = 'msedge';
     const profileDir = path.join(PROFILES_DIR, profile.id);
     // Salin WidevineCdm dari Chrome/Edge lokal (Windows) agar pemutaran DRM (Spotify, dll.) langsung aktif sejak buka pertama.
     const wvDst = path.join(profileDir, 'WidevineCdm');
