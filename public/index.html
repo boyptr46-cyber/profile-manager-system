@@ -113,6 +113,7 @@
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
+    <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
     <button class="sec" data-bulk="url">🔗 Set URL</button>
     <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
@@ -578,6 +579,10 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
     else if (kind === 'proxy') { openProxyDlg(); return; }
     else if (kind === 'timer') { timerDlg(ids); return; }
     else if (kind === 'res') { resDlg(ids); return; }
+    else if (kind === 'follow') {
+      const r = await api('/api/profiles/resolution', 'POST', { ids, followScreen: true });
+      toast(`✅ ${r.updated} profil disetel mengikuti layar desktop. Stop lalu Start agar berlaku.`);
+    }
     else if (kind === 'win') {
       const size = await askSize(ids.length);
       if (!size) return;
