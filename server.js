@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { spawn } = require('child_process');
 const ProxyChain = require('proxy-chain');
 
 const PORT = process.env.PORT || 3000;
@@ -17,6 +18,7 @@ const load = () => (fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE,
 const save = (list) => fs.writeFileSync(DB_FILE, JSON.stringify(list, null, 2));
 
 const running = new Map(); // id -> BrowserContext
+const manualRunning = new Map(); // id -> { proc, cleanup }
 const timers = new Map(); // id -> { phase: 'on'|'off', until, busy }
 
 const FIELDS = [
@@ -729,7 +731,7 @@ async function timerTick() {
 }
 setInterval(() => timerTick().catch((e) => console.error(e)), 5000);
 
-const withStatus = (p) => ({ ...p, timer: timers.get(p.id) || null, running: running.has(p.id), cookieCount: readCookies(p.id).length });
+const withStatus = (p) => ({ ...p, timer: timers.get(p.id) || null, running: running.has(p.id), manualLogin: manualRunning.has(p.id), cookieCount: readCookies(p.id).length });
 
 app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
 
@@ -936,9 +938,81 @@ app.delete('/api/profiles/:id', async (req, res) => {
   res.status(204).end();
 });
 
+function findChromeExecutable() {
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ]
+    : process.platform === 'darwin'
+      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+      : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+
+app.post('/api/profiles/:id/manual-login', async (req, res) => {
+  const p = load().find((x) => x.id === req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  if (running.has(p.id)) return res.status(409).json({ error: 'Stop profil dulu sebelum membuka Login Manual.' });
+  if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
+  const exe = findChromeExecutable();
+  if (!exe) return res.status(404).json({ error: 'Google Chrome tidak ditemukan di PC ini.' });
+
+  const profileDir = path.join(PROFILES_DIR, p.id);
+  fs.mkdirSync(profileDir, { recursive: true });
+  // Hapus cache cookie JSON lama agar saat Start berikutnya Profile Manager membaca cookie login baru dari Chrome.
+  fs.rmSync(cookieFile(p.id), { force: true });
+
+  let proxyServer = null;
+  let cleanup = async () => {};
+  try {
+    if (p.proxyServer) {
+      const rp = await resolveProxy(p);
+      cleanup = rp.cleanup;
+      if (rp.proxy && rp.proxy.server) {
+        if (rp.proxy.username || rp.proxy.password) {
+          const u = new URL(rp.proxy.server);
+          u.username = rp.proxy.username || '';
+          u.password = rp.proxy.password || '';
+          const localUrl = await ProxyChain.anonymizeProxy(u.toString());
+          proxyServer = localUrl;
+          const prevCleanup = cleanup;
+          cleanup = async () => { await ProxyChain.closeAnonymizedProxy(localUrl, true).catch(() => {}); await prevCleanup(); };
+        } else {
+          proxyServer = rp.proxy.server;
+        }
+      }
+    }
+    const args = [
+      `--user-data-dir=${profileDir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+    ];
+    if (proxyServer) args.push(`--proxy-server=${proxyServer}`);
+    args.push('https://accounts.google.com');
+
+    const proc = spawn(exe, args, { stdio: 'ignore', detached: false });
+    manualRunning.set(p.id, { proc, cleanup });
+    proc.on('exit', () => {
+      manualRunning.delete(p.id);
+      cleanup().catch(() => {});
+    });
+    proc.on('error', () => {
+      manualRunning.delete(p.id);
+      cleanup().catch(() => {});
+    });
+    res.json({ ok: true, manualLogin: true });
+  } catch (e) {
+    await cleanup().catch(() => {});
+    res.status(500).json({ error: String(e.message || e).split('\n')[0] });
+  }
+});
+
 app.post('/api/profiles/:id/start', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
+  if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Tutup jendela Login Manual dulu sebelum klik Start.' });
   try {
     const ctx = await launch(p);
     startTimer(p);
@@ -966,6 +1040,12 @@ app.post('/api/profiles/:id/stop', async (req, res) => {
   const ctx = running.get(req.params.id);
   if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
   running.delete(req.params.id);
+  const man = manualRunning.get(req.params.id);
+  if (man) {
+    try { man.proc.kill(); } catch (e) {}
+    await man.cleanup().catch(() => {});
+    manualRunning.delete(req.params.id);
+  }
   res.json({ running: false });
 });
 

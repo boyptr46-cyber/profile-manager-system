@@ -467,9 +467,10 @@ function profileRow(p) {
     <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running ? 'on' : ''}"></span>${p.running ? 'Berjalan' : 'Berhenti'}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
     <td class="act">
-      ${p.running || p.timer ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+      ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="act('${p.id}','manual-login')" title="Buka Chrome normal tanpa otomatisasi khusus untuk login akun Google (tutup jendela setelah selesai login, lalu klik Start)">🔑 Login</button>` : ''}
       <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)}` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
     </td>
