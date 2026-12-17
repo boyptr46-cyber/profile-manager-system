@@ -25,7 +25,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
+  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -330,6 +330,17 @@ const webrtcBlockScript = () => `(() => {
   }
 })();`;
 
+const normZoom = (v) => {
+  const n = Math.round(Number(v));
+  return n >= 25 && n <= 200 && n !== 100 ? n : '';
+};
+const applyZoomToPage = (pg, z) => {
+  const val = z && z !== 100 ? `${z}%` : '';
+  return pg.evaluate((v) => {
+    if (document.documentElement) document.documentElement.style.zoom = v;
+  }, val).catch(() => {});
+};
+
 async function launch(profile) {
   if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
   const eff = { ...profile };
@@ -422,13 +433,15 @@ async function launch(profile) {
     else if (profile.browser === 'chrome' && !extArgs) opts.channel = 'chrome';
     const profileDir = path.join(PROFILES_DIR, profile.id);
     // Salin WidevineCdm dari Chrome/Edge lokal (Windows) agar pemutaran DRM (Spotify, dll.) langsung aktif sejak buka pertama.
-    if (process.platform === 'win32' && !fs.existsSync(path.join(profileDir, 'WidevineCdm'))) {
+    const wvDst = path.join(profileDir, 'WidevineCdm');
+    const hasWv = (d) => { try { return fs.existsSync(d) && fs.readdirSync(d).some((n) => /^\d/.test(n) || n.endsWith('.dll') || n === 'manifest.json'); } catch (e) { return false; } };
+    if (process.platform === 'win32' && !hasWv(wvDst)) {
       const localApp = process.env.LOCALAPPDATA || '';
       const wvSrc = [
         path.join(localApp, 'Google', 'Chrome', 'User Data', 'WidevineCdm'),
         path.join(localApp, 'Microsoft', 'Edge', 'User Data', 'WidevineCdm'),
-      ].find((d) => localApp && fs.existsSync(d));
-      if (wvSrc) { try { fs.mkdirSync(profileDir, { recursive: true }); fs.cpSync(wvSrc, path.join(profileDir, 'WidevineCdm'), { recursive: true }); } catch (e) {} }
+      ].find((d) => localApp && hasWv(d));
+      if (wvSrc) { try { fs.mkdirSync(profileDir, { recursive: true }); fs.cpSync(wvSrc, wvDst, { recursive: true, force: true }); } catch (e) {} }
     }
     ctx = await chromium.launchPersistentContext(profileDir, opts);
     await ctx.addInitScript(fingerprintScript(eff));
@@ -480,6 +493,7 @@ async function launch(profile) {
     save(list);
   };
   ctx.lastUrls = [...restoreUrls];
+  ctx.zoom = normZoom(profile.zoom);
   let ckDebounce = null;
   const scheduleCookieSave = () => {
     if (!ctx.saveCookies || ckDebounce) return;
@@ -493,9 +507,11 @@ async function launch(profile) {
     } catch (e) {}
   };
   const trackPage = (pg) => {
-    pg.on('framenavigated', (frame) => { if (frame === pg.mainFrame()) { captureUrls(); scheduleCookieSave(); } });
-    pg.on('load', () => { captureUrls(); scheduleCookieSave(); });
+    pg.on('domcontentloaded', () => { if (ctx.zoom) applyZoomToPage(pg, ctx.zoom); });
+    pg.on('framenavigated', (frame) => { if (frame === pg.mainFrame()) { captureUrls(); scheduleCookieSave(); if (ctx.zoom) applyZoomToPage(pg, ctx.zoom); } });
+    pg.on('load', () => { captureUrls(); scheduleCookieSave(); if (ctx.zoom) applyZoomToPage(pg, ctx.zoom); });
     pg.on('close', () => { captureUrls(); saveCookiesNow(profile.id); });
+    if (ctx.zoom) applyZoomToPage(pg, ctx.zoom);
   };
   ctx.pages().forEach(trackPage);
   ctx.on('page', trackPage);
@@ -927,6 +943,30 @@ app.post('/api/profiles/window', (req, res) => {
   res.json({ updated });
 });
 
+app.post('/api/profiles/zoom', (req, res) => {
+  const ids = new Set(idsOf(req)), list = load();
+  const raw = req.body && req.body.zoom;
+  const num = Number(raw);
+  if (raw !== '' && raw != null && !(num >= 25 && num <= 200)) {
+    return res.status(400).json({ error: 'Zoom harus antara 25% sampai 200%' });
+  }
+  const zoom = normZoom(raw);
+  let updated = 0, live = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    p.zoom = zoom;
+    updated++;
+    if (running.has(p.id)) {
+      const ctx = running.get(p.id);
+      ctx.zoom = zoom;
+      live++;
+      ctx.pages().forEach((pg) => applyZoomToPage(pg, zoom));
+    }
+  }
+  save(list);
+  res.json({ updated, live, zoom: zoom || 100 });
+});
+
 app.post('/api/profiles/proxy', (req, res) => {
   const list = load(), ids = idsOf(req);
   const px = Array.isArray(req.body.proxies) ? req.body.proxies : [];
@@ -1019,6 +1059,7 @@ app.post('/api/profiles', (req, res) => {
   };
   if ('country' in p) p.country = normCountry(p.country);
   if ('startUrl' in p) p.startUrl = normStartUrls(p.startUrl);
+  if ('zoom' in p) p.zoom = normZoom(p.zoom);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1032,11 +1073,17 @@ app.put('/api/profiles/:id', (req, res) => {
   const patch = pick(req.body);
   if ('country' in patch) patch.country = normCountry(patch.country);
   if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
+  if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
   if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) {
     delete list[i].lastUrls;
     if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;
   }
   list[i] = { ...list[i], ...patch };
+  if ('zoom' in patch && running.has(req.params.id)) {
+    const ctx = running.get(req.params.id);
+    ctx.zoom = list[i].zoom;
+    ctx.pages().forEach((pg) => applyZoomToPage(pg, ctx.zoom));
+  }
   save(list);
   res.json(withStatus(list[i]));
 });

@@ -115,6 +115,7 @@
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
+    <button class="sec" data-bulk="zoom">🔍 Set Zoom</button>
     <button class="sec" data-bulk="url">🔗 Set URL</button>
     <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
     <button class="sec" data-bulk="start">▶ Start</button>
@@ -153,6 +154,7 @@
     <label>Ukuran jendela (W x H, kosong = ikut resolusi)
       <span style="display:flex;gap:6px"><input name="winWidth" type="number" min="200" placeholder="400" style="width:50%"><input name="winHeight" type="number" min="100" placeholder="200" style="width:50%"></span>
     </label>
+    <label>Zoom halaman (25–200%, kosong = 100%)<input name="zoom" type="number" min="25" max="200" placeholder="100"></label>
     <label>CPU cores<input name="hardwareConcurrency" type="number"></label>
     <label>RAM (GB)<input name="deviceMemory" type="number"></label>
     <label>WebGL vendor<input name="webglVendor"></label>
@@ -536,7 +538,7 @@ function fpCell(p) {
   const cores = p.hardwareConcurrency ? `${p.hardwareConcurrency} core` : '? core', ram = p.deviceMemory ? `${p.deviceMemory} GB` : '? GB';
   const isMob = p.os === 'android' || p.os === 'ios';
   const resPill = isMob ? `${esc(p.width)}×${esc(p.height)}${p.deviceModel ? ' · ' + esc(p.deviceModel) : ''}` : (p.followScreen ? 'Layar desktop' : esc(p.width) + '×' + esc(p.height));
-  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${resPill}</span>${!isMob && p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}`;
+  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${resPill}</span>${!isMob && p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}${p.zoom ? `<span class="pill">🔍 ${esc(p.zoom)}%</span>` : ''}`;
 }
 function fmtDur(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -608,7 +610,8 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       if (!await askConfirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
       const r = await api('/api/profiles/randomize', 'POST', { ids });
       toast(`✅ ${r.randomized} profil diacak (core, RAM, WebGL, resolusi, font, perangkat).` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
-    } else if (kind === 'url') { urlDlg(ids); return; }
+    } else if (kind === 'zoom') { zoomDlg(ids); return; }
+    else if (kind === 'url') { urlDlg(ids); return; }
     else if (kind === 'proxy') { openProxyDlg(); return; }
     else if (kind === 'timer') { timerDlg(ids); return; }
     else if (kind === 'res') { resDlg(ids); return; }
@@ -632,6 +635,36 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   } catch (e) { alert(e.message); }
   refresh();
 });
+
+function zoomDlg(ids) {
+  const first = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;
+  const presets = [25, 33, 50, 67, 75, 80, 90, 100, 125, 150];
+  const d = document.createElement('dialog');
+  d.style.width = '420px';
+  d.innerHTML = `<div style="margin-bottom:12px;font-weight:600">🔍 Set Zoom untuk ${ids.length} profil</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${presets.map((z) => `<button type="button" class="sec" data-z="${z}" style="padding:5px 10px;font-size:12px">${z}%</button>`).join('')}</div>
+    <label>Persentase zoom (25–200%, 100 = normal)
+      <input id="zVal" type="number" min="25" max="200" value="${esc((first && first.zoom) || 75)}">
+    </label>
+    <div class="note" style="margin-top:10px">Profil yang sedang berjalan akan langsung disesuaikan tanpa perlu restart.</div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+  const inp = d.querySelector('#zVal');
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    if (e.target.dataset && e.target.dataset.z) { inp.value = e.target.dataset.z; return; }
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v !== '1') { close(); return; }
+    try {
+      const r = await api('/api/profiles/zoom', 'POST', { ids, zoom: inp.value });
+      close();
+      toast(`✅ ${r.updated} profil diperbarui (Zoom ${r.zoom}%${r.live ? `, ${r.live} profil berjalan langsung disesuaikan` : ''}).`);
+      refresh();
+    } catch (err) { alert(err.message); }
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
 
 function urlDlg(ids) {
   const d = document.createElement('dialog');
