@@ -1124,13 +1124,11 @@ function findEdgeExecutable() {
   return candidates.find((p) => p && fs.existsSync(p)) || null;
 }
 
-// Tentukan channel browser yang sama persis untuk Start dan Login Manual agar kunci enkripsi cookie Windows selalu cocok.
+// Tentukan channel browser yang sama persis untuk Start dan Login Manual agar pilihan browser & kunci cookie selalu konsisten.
+// Pilihan Chrome tetap memakai Chrome (bukan dialihkan ke Edge). Untuk ekstensi + Widevine DRM (Spotify), pilih browser Edge.
 function resolveBrowserChannel(profile, extArgs) {
-  const hasEdge = process.platform === 'win32' && !!findEdgeExecutable();
   if (profile.browser === 'edge') return 'msedge';
-  if (extArgs && hasEdge) return 'msedge';
   if (profile.browser === 'chrome' && !extArgs) return 'chrome';
-  if (!extArgs && hasEdge) return 'msedge';
   return undefined;
 }
 
