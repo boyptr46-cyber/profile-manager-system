@@ -364,7 +364,14 @@ async function launch(profile) {
     const opts = {
       headless: HEADLESS,
       viewport: { width: Number(eff.width) || (isMobileOs ? 390 : 1366), height: Number(eff.height) || (isMobileOs ? 844 : 768) },
-      args: ['--disable-blink-features=AutomationControlled', '--test-type'], // --test-type: sembunyikan banner flag
+      args: [
+        '--disable-blink-features=AutomationControlled',
+        '--test-type', // sembunyikan banner flag
+        '--autoplay-policy=no-user-gesture-required', // izinkan pemutaran media otomatis tanpa blokir autoplay Chrome
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+      ],
       chromiumSandbox: process.platform !== 'linux', // tanpa --no-sandbox
     };
     if (isMobileOs) {
