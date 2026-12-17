@@ -115,8 +115,7 @@
     <span class="mut" id="verInfo"></span>
     <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
     <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
-    <button class="sec" id="backupBtn">⬇ Backup</button>
-    <button class="sec" id="restoreBtn">⬆ Restore</button>
+    <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
     <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     <select id="themeSel" title="Tema tampilan">
       <option value="dark">🌙 Dark</option><option value="light">☀️ Light</option><option value="ocean">🌊 Ocean</option>
@@ -920,9 +919,49 @@ $('#updBtn').onclick = async () => {
   b.disabled = false; b.textContent = '⟳ Update browser';
 };
 
-// ---- Backup / Restore ----
-$('#backupBtn').onclick = () => { toast('⬇ Menyimpan file backup ke folder Downloads…'); location.href = '/api/backup'; };
-$('#restoreBtn').onclick = () => $('#restoreFile').click();
+// ---- Backup / Restore (1 tampilan terpadu) ----
+function openBackupDlg() {
+  const withCk = profiles.filter((p) => (p.cookieCount || 0) > 0).length;
+  const d = document.createElement('dialog');
+  d.style.width = '540px';
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <div style="font-weight:600;font-size:15px">💾 Backup &amp; Restore</div>
+      <button type="button" class="sec" data-v="0" style="padding:4px 9px">✕</button>
+    </div>
+    <div class="mut" style="margin-bottom:12px">Saat ini ada <b>${profiles.length} profil</b> (${withCk} profil punya cookies tersimpan).</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+      <div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-weight:600;font-size:13px">⬇ Backup Data</div>
+        <div class="mut" style="flex:1">Unduh semua pengaturan profil &amp; cookies ke 1 file <code>.json</code> di folder Downloads.</div>
+        <button type="button" data-act="backup">⬇ Download Backup</button>
+      </div>
+      <div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-weight:600;font-size:13px">⬆ Restore Data</div>
+        <div class="mut" style="flex:1">Pulihkan profil &amp; cookies dari file <code>profile-manager-backup-*.json</code>.</div>
+        <button type="button" class="sec" data-act="restore">⬆ Pilih File Backup</button>
+      </div>
+    </div>
+    <div class="note">ℹ Cookies bersifat universal (bisa dipakai di Chrome maupun Edge). Profil yang sedang berjalan tidak akan ditimpa saat Restore.</div>`;
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = (e) => {
+    const act = e.target.dataset && e.target.dataset.act;
+    if (act === 'backup') {
+      close();
+      toast('⬇ Menyimpan file backup ke folder Downloads…');
+      location.href = '/api/backup';
+      return;
+    }
+    if (act === 'restore') {
+      close();
+      $('#restoreFile').click();
+      return;
+    }
+    if (e.target.dataset && e.target.dataset.v === '0') close();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+$('#backupBtn').onclick = openBackupDlg;
 $('#restoreFile').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
