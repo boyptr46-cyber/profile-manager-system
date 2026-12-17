@@ -446,6 +446,7 @@ async function launch(profile) {
     await cleanup();
     throw e;
   }
+  ctx.startedAt = Date.now();
   running.set(profile.id, ctx);
 
   // Simpan daftar tab terakhir & cookies secara berkala dan setiap halaman berpindah/ditutup,
@@ -731,7 +732,14 @@ async function timerTick() {
 }
 setInterval(() => timerTick().catch((e) => console.error(e)), 5000);
 
-const withStatus = (p) => ({ ...p, timer: timers.get(p.id) || null, running: running.has(p.id), manualLogin: manualRunning.has(p.id), cookieCount: readCookies(p.id).length });
+const withStatus = (p) => ({
+  ...p,
+  timer: timers.get(p.id) || null,
+  running: running.has(p.id),
+  manualLogin: manualRunning.has(p.id),
+  startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
+  cookieCount: readCookies(p.id).length,
+});
 
 app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
 
@@ -993,7 +1001,7 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
     args.push('https://accounts.google.com');
 
     const proc = spawn(exe, args, { stdio: 'ignore', detached: false });
-    manualRunning.set(p.id, { proc, cleanup });
+    manualRunning.set(p.id, { proc, cleanup, startedAt: Date.now() });
     proc.on('exit', () => {
       manualRunning.delete(p.id);
       cleanup().catch(() => {});

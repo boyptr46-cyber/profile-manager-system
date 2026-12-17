@@ -534,11 +534,35 @@ function fpCell(p) {
   const cores = p.hardwareConcurrency ? `${p.hardwareConcurrency} core` : '? core', ram = p.deviceMemory ? `${p.deviceMemory} GB` : '? GB';
   return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${p.followScreen ? 'Layar desktop' : esc(p.width) + '×' + esc(p.height)}</span>${p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}`;
 }
-function timerInfo(p) {
-  if (!p.timer) return '';
-  const m = Math.max(0, Math.ceil((p.timer.until - Date.now()) / 60000));
-  return `<div class="mut" style="font-size:11px">⏱ ${p.timer.phase === 'on' ? 'jeda' : 'nyala lagi'} dalam ${m} mnt</div>`;
+function fmtDur(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
+function timerInfo(p) {
+  const parts = [];
+  if (p.startedAt && (p.running || p.manualLogin)) {
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">🕒 Buka: <b data-since="${p.startedAt}">${fmtDur(Date.now() - p.startedAt)}</b></div>`);
+  }
+  if (p.timer) {
+    const lbl = p.timer.phase === 'on' ? 'Jeda dalam' : 'Nyala lagi';
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">⏳ ${lbl}: <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b></div>`);
+  }
+  return parts.join('');
+}
+setInterval(() => {
+  const now = Date.now();
+  document.querySelectorAll('[data-since]').forEach((el) => {
+    const t = Number(el.dataset.since);
+    if (t) el.textContent = fmtDur(now - t);
+  });
+  document.querySelectorAll('[data-until]').forEach((el) => {
+    const t = Number(el.dataset.until);
+    if (t) el.textContent = fmtDur(t - now);
+  });
+}, 1000);
 const osLabel = (p) => ({ Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux' }[p.platform] || p.platform || 'default');
 
 function toggleSel(id, on) { on ? selected.add(id) : selected.delete(id); renderDashboard(); }
