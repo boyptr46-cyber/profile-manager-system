@@ -9,7 +9,10 @@
   [data-theme="light"]  { --bg:#f2f4fa; --bg2:#ffffff; --card:#ffffff; --line:#dde2ee; --txt:#1c2333; --mut:#667089; --acc:#3d6df2; --acc2:#7c4dff; --hover:#eef2fb; }
   [data-theme="ocean"]  { --bg:#06161f; --bg2:#0a2230; --card:#0d2a3a; --line:#17415a; --txt:#e3f6ff; --mut:#7fb0c7; --acc:#14b8d4; --acc2:#3b82f6; --hover:#113549; }
   [data-theme="purple"] { --bg:#130d22; --bg2:#1b1230; --card:#21173a; --line:#392a5e; --txt:#f1eaff; --mut:#a594c9; --acc:#a855f7; --acc2:#ec4899; --hover:#2a1d4a; }
-  [data-theme="forest"] { --bg:#0b1511; --bg2:#10201a; --card:#132a21; --line:#20443a; --txt:#e6f7ee; --mut:#86b8a0; --acc:#22c55e; --acc2:#14b8a6; --hover:#18342a; }
+  [data-theme="forest"]   { --bg:#0b1511; --bg2:#10201a; --card:#132a21; --line:#20443a; --txt:#e6f7ee; --mut:#86b8a0; --acc:#22c55e; --acc2:#14b8a6; --hover:#18342a; }
+  [data-theme="sunset"]   { --bg:#191014; --bg2:#23161b; --card:#2a1b21; --line:#452c36; --txt:#fff1eb; --mut:#c49aa6; --acc:#f97316; --acc2:#ec4899; --hover:#36222a; }
+  [data-theme="midnight"] { --bg:#05070d; --bg2:#0a0f1c; --card:#0e1526; --line:#1c2942; --txt:#e2ecff; --mut:#788cb3; --acc:#38bdf8; --acc2:#6366f1; --hover:#141e36; }
+  [data-theme="rose"]     { --bg:#160d15; --bg2:#20131e; --card:#271725; --line:#442840; --txt:#fceeff; --mut:#c095b9; --acc:#f43f5e; --acc2:#c084fc; --hover:#331e30; }
   * { box-sizing:border-box; }
   body { margin:0; font:14px/1.45 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--txt); }
   header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:14px 24px; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
@@ -104,6 +107,57 @@
     .edlg-body { grid-template-columns:1fr; }
     .edlg-nav { flex-direction:row; border-right:0; border-bottom:1px solid var(--line); overflow-x:auto; white-space:nowrap; padding:8px; }
   }
+  /* ---- 5 Opsi Tata Letak Dashboard ---- */
+  /* 2. Ringkas (Compact) */
+  [data-layout="compact"] th, [data-layout="compact"] td { padding:6px 10px; font-size:12.5px; }
+  [data-layout="compact"] .av { width:24px; height:24px; font-size:10px; border-radius:7px; }
+  [data-layout="compact"] .cg { margin-bottom:8px; }
+  [data-layout="compact"] .cg-hdr { padding:7px 12px; font-size:13px; }
+  [data-layout="compact"] .bulk { padding:7px 10px; gap:6px; margin-bottom:10px; }
+  [data-layout="compact"] .bulk button, [data-layout="compact"] td.act button { padding:4px 9px; font-size:11.5px; }
+  /* 3. Kartu Grid (Cards) */
+  [data-layout="cards"] .cg-body table, [data-layout="cards"] .cg-body thead, [data-layout="cards"] .cg-body tbody { display:block; width:100%; }
+  [data-layout="cards"] .cg-body thead tr { display:flex; align-items:center; gap:8px; padding:6px 14px; background:var(--bg2); border-bottom:1px solid var(--line); }
+  [data-layout="cards"] .cg-body thead th { display:none; padding:0; border:0; background:transparent; }
+  [data-layout="cards"] .cg-body thead th:first-child { display:inline-flex; align-items:center; gap:6px; width:auto !important; }
+  [data-layout="cards"] .cg-body thead th:first-child::after { content:"Pilih semua di grup ini"; text-transform:none; letter-spacing:0; font-size:12px; font-weight:500; }
+  [data-layout="cards"] .cg-body tbody { display:grid; grid-template-columns:repeat(auto-fill, minmax(305px, 1fr)); gap:12px; padding:14px; }
+  [data-layout="cards"] .cg-body tbody tr { position:relative; display:flex; flex-direction:column; gap:8px; background:var(--bg2); border:1px solid var(--line); border-radius:12px; padding:12px 14px; transition:.15s; }
+  [data-layout="cards"] .cg-body tbody tr:hover { border-color:var(--acc); background:var(--hover); transform:translateY(-1px); }
+  [data-layout="cards"] .cg-body tbody td { display:block; border:0; padding:0; }
+  [data-layout="cards"] .cg-body tbody td:first-child { position:absolute; top:12px; right:12px; }
+  [data-layout="cards"] .cg-body tbody td:nth-child(2) { padding-right:26px; }
+  [data-layout="cards"] .cg-body tbody td.act { display:flex; gap:6px; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:9px; margin-top:auto; }
+  [data-layout="cards"] .cg-body tbody td.act button { padding:5px 10px; font-size:12px; }
+  /* 4. Sidebar Negara (Master-Detail) */
+  [data-layout="sidebar"] main { max-width:1460px; display:grid; grid-template-columns:225px minmax(0,1fr); gap:14px 16px; align-items:start; }
+  [data-layout="sidebar"] #rotBanner { grid-column:1 / -1; margin-bottom:0; }
+  [data-layout="sidebar"] #countryBar { grid-column:1; grid-row:2 / span 3; position:sticky; top:var(--hdr-h, 64px); flex-direction:column; align-items:stretch; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; margin-bottom:0; max-height:calc(100vh - 96px); overflow-y:auto; }
+  [data-layout="sidebar"] #countryBar .cpill { justify-content:space-between; border-radius:9px; padding:8px 11px; }
+  [data-layout="sidebar"] .bulk { grid-column:2; margin-bottom:0; }
+  [data-layout="sidebar"] #groups { grid-column:2; min-width:0; }
+  @media (max-width:860px) {
+    [data-layout="sidebar"] main { display:block; }
+    [data-layout="sidebar"] #countryBar { position:static; flex-direction:row; margin-bottom:14px; max-height:none; }
+  }
+  /* 5. Minimalis (Fokus) */
+  [data-layout="minimal"] main { max-width:1160px; }
+  [data-layout="minimal"] .cg { border-radius:16px; margin-bottom:16px; }
+  [data-layout="minimal"] th:nth-child(5), [data-layout="minimal"] td:nth-child(5) { display:none; }
+  [data-layout="minimal"] th, [data-layout="minimal"] td { padding:13px 16px; }
+  [data-layout="minimal"] .av { width:34px; height:34px; border-radius:50%; }
+  /* Picker Tema & Tata Letak */
+  .look-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:8px 0 14px; }
+  .look-sw { display:flex; align-items:center; gap:7px; padding:8px 10px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--txt); cursor:pointer; font-size:12px; font-weight:500; text-align:left; transform:none; }
+  .look-sw:hover { background:var(--hover); filter:none; transform:none; }
+  .look-sw.active { border-color:var(--acc); box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 35%,transparent); font-weight:700; }
+  .look-dot { width:16px; height:16px; border-radius:50%; flex:none; border:1px solid rgba(255,255,255,.25); }
+  .lay-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  .lay-card { display:flex; flex-direction:column; gap:3px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--txt); cursor:pointer; text-align:left; transform:none; }
+  .lay-card:hover { background:var(--hover); filter:none; transform:none; }
+  .lay-card.active { border-color:var(--acc); background:color-mix(in srgb,var(--acc) 14%,var(--bg)); }
+  .lay-card b { font-size:13px; }
+  .lay-card span { font-size:11.5px; color:var(--mut); font-weight:400; }
 </style>
 </head>
 <body>
@@ -117,10 +171,7 @@
     <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
     <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
     <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
-    <select id="themeSel" title="Tema tampilan">
-      <option value="dark">🌙 Dark</option><option value="light">☀️ Light</option><option value="ocean">🌊 Ocean</option>
-      <option value="purple">🔮 Purple</option><option value="forest">🌲 Forest</option>
-    </select>
+    <button class="sec" id="lookBtn" title="Pilih tema warna &amp; 5 opsi tata letak dashboard">🎨 Tampilan</button>
     <button id="newBtn">+ Profil baru</button>
   </div>
 </header>
@@ -381,11 +432,65 @@ api('/api/info').then((i) => { if ((i.version || 0) < 4) $('#oldSrv').style.disp
 const selected = new Set();
 const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0 };
 
-// ---- Tema ----
-const themeSel = $('#themeSel');
-themeSel.value = localStorage.getItem('pm-theme') || 'dark';
-document.documentElement.dataset.theme = themeSel.value;
-themeSel.onchange = () => { document.documentElement.dataset.theme = themeSel.value; localStorage.setItem('pm-theme', themeSel.value); };
+// ---- Tema & Tata Letak Dashboard ----
+const THEMES = [
+  ['dark', '🌙 Dark', 'linear-gradient(135deg,#5b8cff,#8a63ff)'],
+  ['light', '☀️ Light', 'linear-gradient(135deg,#e2e8f0,#3d6df2)'],
+  ['ocean', '🌊 Ocean', 'linear-gradient(135deg,#14b8d4,#3b82f6)'],
+  ['purple', '🔮 Purple', 'linear-gradient(135deg,#a855f7,#ec4899)'],
+  ['forest', '🌲 Forest', 'linear-gradient(135deg,#22c55e,#14b8a6)'],
+  ['sunset', '🌅 Sunset', 'linear-gradient(135deg,#f97316,#ec4899)'],
+  ['midnight', '🌌 Midnight', 'linear-gradient(135deg,#38bdf8,#6366f1)'],
+  ['rose', '🌸 Rose', 'linear-gradient(135deg,#f43f5e,#c084fc)'],
+];
+const LAYOUTS = [
+  ['table', '📋 Tabel Klasik', 'Tampilan tabel standar yang rapi per grup negara'],
+  ['compact', '⚡ Ringkas (Compact)', 'Baris padat — muat 2× lebih banyak profil di layar'],
+  ['cards', '🃏 Kartu Grid', 'Profil tampil sebagai kartu modern 2–3 kolom'],
+  ['sidebar', '🗂 Sidebar Negara', 'Daftar negara terkunci di sisi kiri seperti aplikasi desktop'],
+  ['minimal', '✨ Minimalis (Fokus)', 'Bersih & lega, fokus pada Nama, IP, Status & Start/Stop'],
+];
+let curTheme = localStorage.getItem('pm-theme') || 'dark';
+let curLayout = localStorage.getItem('pm-layout') || 'table';
+function applyLook(theme, layout) {
+  if (theme) { curTheme = theme; localStorage.setItem('pm-theme', theme); }
+  if (layout) { curLayout = layout; localStorage.setItem('pm-layout', layout); }
+  document.documentElement.dataset.theme = curTheme;
+  document.documentElement.dataset.layout = curLayout;
+}
+applyLook(curTheme, curLayout);
+
+function openLookDlg() {
+  const d = document.createElement('dialog');
+  d.style.width = '580px';
+  const renderLook = () => {
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div style="font-weight:600;font-size:15px">🎨 Tema &amp; Tata Letak Dashboard</div>
+        <button type="button" class="sec" data-v="0" style="padding:4px 9px">✕</button>
+      </div>
+      <div class="mut" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Tema Warna (8 pilihan)</div>
+      <div class="look-grid">${THEMES.map(([id, label, grad]) =>
+        `<button type="button" class="look-sw ${curTheme === id ? 'active' : ''}" data-th="${id}"><span class="look-dot" style="background:${grad}"></span><span>${label}</span></button>`
+      ).join('')}</div>
+      <div class="mut" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Tata Letak Dashboard (5 pilihan)</div>
+      <div class="lay-grid">${LAYOUTS.map(([id, title, desc]) =>
+        `<button type="button" class="lay-card ${curLayout === id ? 'active' : ''}" data-ly="${id}"><b>${title}${curLayout === id ? ' ✓' : ''}</b><span>${desc}</span></button>`
+      ).join('')}</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" data-v="0">Selesai</button></div>`;
+  };
+  renderLook();
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = (e) => {
+    const th = e.target.closest('[data-th]');
+    if (th) { applyLook(th.dataset.th, null); renderLook(); return; }
+    const ly = e.target.closest('[data-ly]');
+    if (ly) { applyLook(null, ly.dataset.ly); renderLook(); return; }
+    if (e.target.dataset && e.target.dataset.v === '0') close();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+$('#lookBtn').onclick = openLookDlg;
 
 // ---- Daftar profil & pengelompokan negara ----
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
