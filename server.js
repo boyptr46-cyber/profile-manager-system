@@ -25,18 +25,20 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount',
+  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
 
 // Script injected into every page/frame of the profile to apply the basic fingerprint.
 function fingerprintScript(p) {
+  const isMob = p.os === 'android' || p.os === 'ios';
   return `(() => {
     const def = (o, k, v) => { try { Object.defineProperty(o, k, { get: () => v, configurable: true }); } catch (e) {} };
     ${p.platform ? `def(Navigator.prototype, 'platform', ${JSON.stringify(p.platform)});` : ''}
     ${p.hardwareConcurrency ? `def(Navigator.prototype, 'hardwareConcurrency', ${Number(p.hardwareConcurrency)});` : ''}
     ${p.deviceMemory ? `def(Navigator.prototype, 'deviceMemory', ${Number(p.deviceMemory)});` : ''}
+    ${isMob ? `def(Navigator.prototype, 'maxTouchPoints', 5);` : ''}
     def(Navigator.prototype, 'webdriver', false);
     ${p.videoInputs != null || p.audioInputs != null || p.audioOutputs != null ? `
     try {
@@ -353,21 +355,30 @@ async function launch(profile) {
     eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
     // User-Agent dibangun ulang dari versi browser terbaru setiap Start.
     let uaMeta = null;
+    const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
+    const isMobileOs = osKey === 'android' || osKey === 'ios';
     if (profile.browser) {
-      const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
-      const b = buildUA(profile.browser, osKey);
-      eff.userAgent = b.userAgent; eff.platform = OS_PRESETS[osKey].platform; uaMeta = b.meta;
+      const b = buildUA(profile.browser, osKey, profile.deviceModel);
+      eff.userAgent = b.userAgent; eff.platform = OS_PRESETS[osKey].platform; uaMeta = b.meta; eff.os = osKey;
     }
     const opts = {
       headless: HEADLESS,
-      viewport: { width: Number(eff.width) || 1366, height: Number(eff.height) || 768 },
+      viewport: { width: Number(eff.width) || (isMobileOs ? 390 : 1366), height: Number(eff.height) || (isMobileOs ? 844 : 768) },
       args: ['--disable-blink-features=AutomationControlled', '--test-type'], // --test-type: sembunyikan banner flag
       chromiumSandbox: process.platform !== 'linux', // tanpa --no-sandbox
     };
+    if (isMobileOs) {
+      opts.isMobile = true;
+      opts.hasTouch = true;
+      opts.deviceScaleFactor = Number(eff.deviceScaleFactor) || 3;
+      const mw = Math.min(540, (Number(eff.width) || 390) + 48);
+      const mh = Math.min(920, (Number(eff.height) || 844) + 120);
+      opts.args.push(`--window-size=${mw},${mh}`);
+    }
     if (eff.userAgent) opts.userAgent = eff.userAgent;
-    // Ukuran jendela custom, atau mengikuti layar desktop
+    // Ukuran jendela custom, atau mengikuti layar desktop (khusus desktop; mobile tetap potret HP)
     const w = Number(eff.winWidth), h = Number(eff.winHeight);
-    if (w > 0 && h > 0) {
+    if (!isMobileOs && w > 0 && h > 0) {
       // Tanpa skala: isi halaman tetap ukuran normal (tidak ikut mengecil).
       // Chrome/Edge punya lebar minimum jendela (~500px di Windows). Untuk jendela yang lebih kecil
       // dipakai mode --app (tanpa tab/address bar). Ubah ke false untuk mematikannya.
@@ -378,7 +389,7 @@ async function launch(profile) {
         opts.args.push(`--app=${restoreUrls[0] || 'about:blank'}`);
       }
       opts.viewport = null;
-    } else if (eff.followScreen) {
+    } else if (!isMobileOs && eff.followScreen) {
       opts.args.push('--start-maximized');
       opts.viewport = null;
     }
@@ -548,22 +559,31 @@ async function updateVersions() {
   fs.writeFileSync(VERS_FILE, JSON.stringify(versions, null, 2));
   return versions;
 }
-const osFromPlatform = (pl) => ({ Win32: 'windows', MacIntel: 'mac', 'Linux x86_64': 'linux' }[pl]);
-function buildUA(browser, osKey) {
+const osFromPlatform = (pl) => ({ Win32: 'windows', MacIntel: 'mac', 'Linux x86_64': 'linux', 'Linux armv81': 'android', 'Linux armv8l': 'android', iPhone: 'ios' }[pl]);
+function buildUA(browser, osKey, deviceModel) {
   const o = OS_PRESETS[osKey] || OS_PRESETS[HOST_OS];
   const m = currentMajors();
-  let ua = o.ua(m.chrome);
+  const isMobile = osKey === 'android' || osKey === 'ios';
+  const model = deviceModel || (o.models ? o.models[0][0] : '');
+  const osVer = (o.models && (o.models.find((x) => x[0] === model) || o.models[0])[1]) || '';
+  let ua = o.ua(m.chrome, model, osVer);
   const brands = [{ brand: 'Not.A/Brand', version: '24' }, { brand: 'Chromium', version: String(m.chrome) }];
   const full = [{ brand: 'Not.A/Brand', version: '24.0.0.0' }, { brand: 'Chromium', version: `${m.chrome}.0.0.0` }];
   const add = (brand, v) => { brands.push({ brand, version: String(v) }); full.push({ brand, version: `${v}.0.0.0` }); };
-  if (browser === 'edge') { ua += ` Edg/${m.edge}.0.0.0`; add('Microsoft Edge', m.edge); }
-  else if (browser === 'opera') { ua += ` OPR/${m.opera}.0.0.0`; add('Opera', m.opera); }
+  if (!isMobile && browser === 'edge') { ua += ` Edg/${m.edge}.0.0.0`; add('Microsoft Edge', m.edge); }
+  else if (!isMobile && browser === 'opera') { ua += ` OPR/${m.opera}.0.0.0`; add('Opera', m.opera); }
   else if (browser === 'brave') add('Brave', m.chrome);
   else add('Google Chrome', m.chrome);
   const meta = {
-    brands, fullVersionList: full, mobile: false, model: '', architecture: 'x86', bitness: '64', wow64: false,
-    platform: { windows: 'Windows', mac: 'macOS', linux: 'Linux' }[osKey] || 'Windows',
-    platformVersion: { windows: '15.0.0', mac: '14.5.0', linux: '6.5.0' }[osKey] || '15.0.0',
+    brands,
+    fullVersionList: full,
+    mobile: isMobile,
+    model: osKey === 'android' ? model : (osKey === 'ios' ? 'iPhone' : ''),
+    architecture: isMobile ? '' : 'x86',
+    bitness: isMobile ? '' : '64',
+    wow64: false,
+    platform: { windows: 'Windows', mac: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' }[osKey] || 'Windows',
+    platformVersion: { windows: '15.0.0', mac: '14.5.0', linux: '6.5.0', android: `${osVer || '14'}.0.0`, ios: `${(osVer || '17_5').replace(/_/g, '.')}.0` }[osKey] || '15.0.0',
   };
   return { userAgent: ua, meta };
 }
@@ -607,6 +627,33 @@ const OS_PRESETS = {
     screens: [[1920, 1080], [1366, 768], [2560, 1440]],
     cores: [4, 8, 12], mem: [4, 8, 16],
   },
+  android: {
+    platform: 'Linux armv81',
+    ua: (v, model, osVer) => `Mozilla/5.0 (Linux; Android ${osVer || '14'}; ${model || 'K'}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Mobile Safari/537.36`,
+    // [model, androidVer, width, height, dpr, gpuVendor, gpuRenderer]
+    models: [
+      ['SM-S928B', '14', 384, 832, 3, 'Qualcomm', 'Adreno (TM) 750'],
+      ['SM-S918B', '14', 384, 832, 3, 'Qualcomm', 'Adreno (TM) 740'],
+      ['SM-A556B', '14', 360, 800, 3, 'ARM', 'Mali-G68'],
+      ['Pixel 8 Pro', '14', 412, 915, 3, 'ARM', 'Mali-G715'],
+      ['Pixel 7', '14', 412, 915, 2.625, 'ARM', 'Mali-G710'],
+      ['2311DRK48G', '14', 393, 873, 3, 'Qualcomm', 'Adreno (TM) 730'],
+      ['CPH2581', '14', 360, 800, 3, 'Qualcomm', 'Adreno (TM) 740'],
+    ],
+    cores: [8], mem: [6, 8, 12],
+  },
+  ios: {
+    platform: 'iPhone',
+    ua: (v, _model, osVer) => `Mozilla/5.0 (iPhone; CPU iPhone OS ${osVer || '17_5'} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/${v}.0.0.0 Mobile/15E148 Safari/604.1`,
+    models: [
+      ['iPhone 15 Pro', '17_5', 393, 852, 3, 'Apple Inc.', 'Apple GPU'],
+      ['iPhone 15', '17_5', 393, 852, 3, 'Apple Inc.', 'Apple GPU'],
+      ['iPhone 14 Pro', '17_4', 390, 844, 3, 'Apple Inc.', 'Apple GPU'],
+      ['iPhone 14', '17_4', 390, 844, 3, 'Apple Inc.', 'Apple GPU'],
+      ['iPhone 13', '17_2', 390, 844, 3, 'Apple Inc.', 'Apple GPU'],
+    ],
+    cores: [6], mem: [4, 6],
+  },
 };
 
 const LOCALES = [
@@ -633,10 +680,14 @@ const FONT_SETS = {
     extra: ['Gill Sans', 'Palatino', 'Baskerville', 'Didot', 'American Typewriter', 'Hoefler Text', 'Lucida Grande', 'Trebuchet MS', 'Apple Chancery', 'Marker Felt'] },
   linux: { base: ['DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', 'Liberation Sans', 'Liberation Serif', 'Liberation Mono', 'Noto Sans', 'Ubuntu'],
     extra: ['Noto Serif', 'Noto Mono', 'Cantarell', 'FreeSans', 'FreeSerif', 'Droid Sans', 'Nimbus Sans', 'Arimo', 'Cousine', 'Tinos'] },
+  android: { base: ['Roboto', 'Noto Sans', 'Droid Sans', 'Noto Serif', 'Droid Serif', 'Droid Sans Mono'],
+    extra: ['Noto Sans CJK', 'Cutive Mono', 'Dancing Script', 'Carrois Gothic SC'] },
+  ios: { base: ['Helvetica', 'Helvetica Neue', 'Arial', 'Times New Roman', 'Courier New', 'Georgia', 'Verdana'],
+    extra: ['Avenir', 'Futura', 'Gill Sans', 'Palatino', 'Baskerville', 'Menlo'] },
 };
 function randomFonts(os) {
   const f = FONT_SETS[os] || FONT_SETS.windows;
-  const extra = [...f.extra].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * (f.extra.length - 3)));
+  const extra = [...f.extra].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * Math.max(1, f.extra.length - 3)));
   return [...f.base, ...extra];
 }
 const ALL_KNOWN_FONTS = [...new Set(Object.values(FONT_SETS).flatMap((f) => [...f.base, ...f.extra]))];
@@ -644,15 +695,39 @@ const ALL_KNOWN_FONTS = [...new Set(Object.values(FONT_SETS).flatMap((f) => [...
 function randomFingerprint(os, browser) {
   const key = OS_PRESETS[os] ? os : HOST_OS;
   const o = OS_PRESETS[key];
+  const br = BROWSERS.includes(browser) ? browser : 'chrome';
+  if (o.models) {
+    const [model, _osVer, w, h, dpr, vendor, renderer] = rnd(o.models);
+    return {
+      os: key,
+      browser: br,
+      userAgent: buildUA(br, key, model).userAgent,
+      platform: o.platform,
+      width: w, height: h,
+      deviceScaleFactor: dpr,
+      deviceModel: model,
+      followScreen: false,
+      hardwareConcurrency: rnd(o.cores),
+      deviceMemory: rnd(o.mem),
+      webglVendor: vendor, webglRenderer: renderer,
+      canvasNoise: true,
+      seed: Math.floor(Math.random() * 200) + 1,
+      fonts: randomFonts(key),
+      videoInputs: 2,
+      audioInputs: 1,
+      audioOutputs: 1,
+    };
+  }
   const [vendor, renderer] = rnd(o.gpus);
   const [w, h] = rnd(o.screens);
-  const br = BROWSERS.includes(browser) ? browser : 'chrome';
   return {
     os: key,
     browser: br,
     userAgent: buildUA(br, key).userAgent,
     platform: o.platform,
     width: w, height: h,
+    deviceScaleFactor: 1,
+    deviceModel: '',
     hardwareConcurrency: rnd(o.cores),
     deviceMemory: rnd(o.mem),
     webglVendor: vendor, webglRenderer: renderer,

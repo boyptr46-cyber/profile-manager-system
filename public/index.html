@@ -139,7 +139,7 @@
         <select name="browser" id="browserSel">
           <option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="opera">Opera</option>
         </select>
-        <select name="os" id="osSel"><option value="">OS komputer ini (disarankan)</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option></select>
+        <select name="os" id="osSel"><option value="">OS komputer ini (disarankan)</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option><option value="android">📱 Android (Mobile)</option><option value="ios">📱 iPhone (iOS)</option></select>
         <button type="button" class="sec" id="randBtn">🎲 Acak</button>
       </span>
     </h3>
@@ -534,7 +534,9 @@ function gpuName(r) {
 }
 function fpCell(p) {
   const cores = p.hardwareConcurrency ? `${p.hardwareConcurrency} core` : '? core', ram = p.deviceMemory ? `${p.deviceMemory} GB` : '? GB';
-  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${p.followScreen ? 'Layar desktop' : esc(p.width) + '×' + esc(p.height)}</span>${p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}`;
+  const isMob = p.os === 'android' || p.os === 'ios';
+  const resPill = isMob ? `${esc(p.width)}×${esc(p.height)}${p.deviceModel ? ' · ' + esc(p.deviceModel) : ''}` : (p.followScreen ? 'Layar desktop' : esc(p.width) + '×' + esc(p.height));
+  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${resPill}</span>${!isMob && p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}`;
 }
 function fmtDur(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -569,7 +571,7 @@ setInterval(() => {
     if (t) el.textContent = fmtDur(t - now);
   });
 }, 1000);
-const osLabel = (p) => ({ Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux' }[p.platform] || p.platform || 'default');
+const osLabel = (p) => ({ windows: 'Windows', mac: 'macOS', linux: 'Linux', android: '📱 Android', ios: '📱 iPhone' }[p.os] || { Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux', 'Linux armv81': '📱 Android', 'Linux armv8l': '📱 Android', iPhone: '📱 iPhone' }[p.platform] || p.platform || 'default');
 
 function toggleSel(id, on) { on ? selected.add(id) : selected.delete(id); renderDashboard(); }
 function toggleGroupSel(code, on) {
@@ -832,11 +834,18 @@ $('#ckFile').onchange = async (e) => {
 $('#ckClear').onclick = async () => { if (!await askConfirm('Hapus semua cookies profil ini?')) return; await api(`/api/profiles/${editing}/cookies`, 'DELETE'); await refresh(); updateCookiePanel(); };
 
 // ---- Form profil ----
-const OS_NAME = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
+const OS_NAME = { windows: 'Windows', mac: 'macOS', linux: 'Linux', android: 'Android (Mobile)', ios: 'iPhone (iOS)' };
 function updateOsNote() {
   const v = $('#osSel').value, n = $('#osNote');
-  if (v && hostOs && v !== hostOs) { n.style.display = 'block'; n.textContent = `⚠ Komputer ini ${OS_NAME[hostOs]}, tapi kamu memilih ${OS_NAME[v]}. Font & Client Hints asli tidak cocok sehingga mudah terdeteksi. Disarankan pakai OS komputer ini.`; }
-  else n.style.display = 'none';
+  if (v === 'android' || v === 'ios') {
+    n.style.display = 'block';
+    n.textContent = `📱 Mode Mobile Browser (${OS_NAME[v]}): layar potret + touch screen + User-Agent & Client Hints HP aktif (khusus website versi mobile).`;
+  } else if (v && hostOs && v !== hostOs) {
+    n.style.display = 'block';
+    n.textContent = `⚠ Komputer ini ${OS_NAME[hostOs]}, tapi kamu memilih ${OS_NAME[v]}. Font & Client Hints asli tidak cocok sehingga mudah terdeteksi. Disarankan pakai OS komputer ini.`;
+  } else {
+    n.style.display = 'none';
+  }
 }
 function syncScreen() { const f = $('#form').elements; f.width.disabled = f.height.disabled = f.followScreen.checked; }
 $('#form').elements.followScreen.onchange = syncScreen;
@@ -850,7 +859,7 @@ $('#browserSel').onchange = refreshUA;
 $('#osSel').onchange = () => { updateOsNote(); randomize(); };
 
 let fpExtra = {};
-const EXTRA_KEYS = ['fonts', 'videoInputs', 'audioInputs', 'audioOutputs'];
+const EXTRA_KEYS = ['fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'deviceScaleFactor', 'deviceModel'];
 const pickExtra = (p) => Object.fromEntries(EXTRA_KEYS.filter((k) => p[k] != null).map((k) => [k, p[k]]));
 function fill(p) {
   fpExtra = pickExtra(p);
