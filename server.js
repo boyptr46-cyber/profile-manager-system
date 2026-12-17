@@ -1133,17 +1133,27 @@ function resolveBrowserChannel(profile, extArgs) {
 }
 
 app.post('/api/profiles/:id/manual-login', async (req, res) => {
-  const p = load().find((x) => x.id === req.params.id);
-  if (!p) return res.status(404).json({ error: 'Not found' });
+  const list = load();
+  const idx = list.findIndex((x) => x.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Not found' });
+  const p = list[idx];
   if (running.has(p.id)) return res.status(409).json({ error: 'Stop profil dulu sebelum membuka Login Manual.' });
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
-  const ch = resolveBrowserChannel(p, extensionArgs(p));
-  const exe = ch === 'msedge' ? (findEdgeExecutable() || findChromeExecutable()) : (findChromeExecutable() || findEdgeExecutable());
-  if (!exe) return res.status(404).json({ error: 'Google Chrome / Microsoft Edge tidak ditemukan di PC ini.' });
+
+  const reqBrowser = req.body && ['chrome', 'edge'].includes(req.body.browser) ? req.body.browser : null;
+  if (reqBrowser && p.browser !== reqBrowser) {
+    p.browser = reqBrowser;
+    save(list);
+  }
+  const useEdge = reqBrowser ? reqBrowser === 'edge' : resolveBrowserChannel(p, extensionArgs(p)) === 'msedge';
+  const exe = useEdge ? findEdgeExecutable() : findChromeExecutable();
+  if (!exe) {
+    return res.status(404).json({ error: `${useEdge ? 'Microsoft Edge' : 'Google Chrome'} tidak ditemukan di PC ini.` });
+  }
 
   const profileDir = path.join(PROFILES_DIR, p.id);
   fs.mkdirSync(profileDir, { recursive: true });
-  // Hapus cache cookie JSON lama agar saat Start berikutnya Profile Manager membaca cookie login baru dari Chrome.
+  // Hapus cache cookie JSON lama agar saat Start berikutnya Profile Manager membaca cookie login baru dari browser.
   fs.rmSync(cookieFile(p.id), { force: true });
 
   let proxyServer = null;

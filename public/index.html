@@ -541,7 +541,7 @@ function profileRow(p) {
     <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
-      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="act('${p.id}','manual-login')" title="Buka Chrome normal tanpa otomatisasi khusus untuk login akun Google (tutup jendela setelah selesai login, lalu klik Start)">🔑 Login</button>` : ''}
+      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Pilih Chrome atau Edge untuk login akun (Google, Spotify, dll.) lalu klik Start">🔑 Login</button>` : ''}
       <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
     </td>
@@ -662,6 +662,46 @@ $('#selAll').onchange = (e) => {
 };
 
 async function act(id, a) { try { await api(`/api/profiles/${id}/${a}`, 'POST'); } catch (e) { alert(e.message); } refresh(); }
+
+function manualLoginDlg(id) {
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return;
+  const cur = p.browser === 'edge' ? 'edge' : 'chrome';
+  const hasExt = Array.isArray(p.extensions) && p.extensions.length > 0;
+  const d = document.createElement('dialog');
+  d.style.width = '440px';
+  d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🔑 Login Manual — ${esc(p.name)}</div>
+    <div class="mut" style="margin-bottom:12px">Pilih browser untuk masuk akun (Google, Spotify, dll.). Browser yang dipilih otomatis disimpan untuk profil ini agar saat klik <b>Start</b> akun tetap terhubung.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+      <button type="button" class="${cur === 'chrome' ? '' : 'sec'}" data-br="chrome" style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px">
+        <span style="font-size:14px;font-weight:700">Google Chrome${cur === 'chrome' ? ' ✓' : ''}</span>
+        <span style="font-size:11px;opacity:.85;font-weight:400">Cocok untuk Import Chrome &amp; Spotify (tanpa ekstensi)</span>
+      </button>
+      <button type="button" class="${cur === 'edge' ? '' : 'sec'}" data-br="edge" style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px">
+        <span style="font-size:14px;font-weight:700">Microsoft Edge${cur === 'edge' ? ' ✓' : ''}</span>
+        <span style="font-size:11px;opacity:.85;font-weight:400">Cocok untuk Spotify + Ekstensi sekaligus</span>
+      </button>
+    </div>
+    ${hasExt ? '<div class="note" style="margin-bottom:10px;border-color:var(--warn)">ℹ Profil ini memakai ekstensi. Disarankan pilih <b>Microsoft Edge</b> agar ekstensi &amp; Spotify sama-sama jalan.</div>' : ''}
+    <div style="display:flex;justify-content:flex-end"><button type="button" class="sec" data-v="0">Batal</button></div>`;
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const brBtn = e.target.closest('[data-br]');
+    if (brBtn) {
+      const browser = brBtn.dataset.br;
+      close();
+      try {
+        await api(`/api/profiles/${id}/manual-login`, 'POST', { browser });
+        toast(`🔑 Login Manual dibuka di ${browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome'}. Tutup jendela setelah selesai login, lalu klik Start.`);
+      } catch (err) { alert(err.message); }
+      refresh();
+      return;
+    }
+    if (e.target.dataset && e.target.dataset.v === '0') close();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
 
 // ---- Aksi massal ----
 document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => {
