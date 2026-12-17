@@ -427,17 +427,8 @@ async function launch(profile) {
     const extArgs = extensionArgs(profile);
     if (extArgs) { opts.args.push(...extArgs); ignore.push('--disable-extensions'); }
     opts.ignoreDefaultArgs = ignore;
-    const hasEdge = process.platform === 'win32' && [
-      path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      path.join(process.env.ProgramFiles || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-    ].some((p) => p && fs.existsSync(p));
-    // Pilihan browser = browser asli yang dibuka agar Widevine DRM (Spotify, dll.) & codec AAC aktif.
-    // Chrome resmi menolak --load-extension, jadi profil dengan ekstensi dialihkan ke Microsoft Edge
-    // (mendukung ekstensi sekaligus Widevine DRM) bila tersedia di Windows, bukan Chromium/Chrome-for-Testing.
-    if (profile.browser === 'edge') opts.channel = 'msedge';
-    else if (extArgs && hasEdge) opts.channel = 'msedge';
-    else if (profile.browser === 'chrome' && !extArgs) opts.channel = 'chrome';
-    else if (!extArgs && hasEdge) opts.channel = 'msedge';
+    const ch = resolveBrowserChannel(profile, extArgs);
+    if (ch) opts.channel = ch;
     const profileDir = path.join(PROFILES_DIR, profile.id);
     // Salin WidevineCdm dari Chrome/Edge lokal (Windows) agar pemutaran DRM (Spotify, dll.) langsung aktif sejak buka pertama.
     const wvDst = path.join(profileDir, 'WidevineCdm');
@@ -1120,13 +1111,37 @@ function findChromeExecutable() {
   return candidates.find((p) => p && fs.existsSync(p)) || null;
 }
 
+function findEdgeExecutable() {
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      ]
+    : process.platform === 'darwin'
+      ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
+      : ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable'];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+
+// Tentukan channel browser yang sama persis untuk Start dan Login Manual agar kunci enkripsi cookie Windows selalu cocok.
+function resolveBrowserChannel(profile, extArgs) {
+  const hasEdge = process.platform === 'win32' && !!findEdgeExecutable();
+  if (profile.browser === 'edge') return 'msedge';
+  if (extArgs && hasEdge) return 'msedge';
+  if (profile.browser === 'chrome' && !extArgs) return 'chrome';
+  if (!extArgs && hasEdge) return 'msedge';
+  return undefined;
+}
+
 app.post('/api/profiles/:id/manual-login', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
   if (running.has(p.id)) return res.status(409).json({ error: 'Stop profil dulu sebelum membuka Login Manual.' });
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
-  const exe = findChromeExecutable();
-  if (!exe) return res.status(404).json({ error: 'Google Chrome tidak ditemukan di PC ini.' });
+  const ch = resolveBrowserChannel(p, extensionArgs(p));
+  const exe = ch === 'msedge' ? (findEdgeExecutable() || findChromeExecutable()) : (findChromeExecutable() || findEdgeExecutable());
+  if (!exe) return res.status(404).json({ error: 'Google Chrome / Microsoft Edge tidak ditemukan di PC ini.' });
 
   const profileDir = path.join(PROFILES_DIR, p.id);
   fs.mkdirSync(profileDir, { recursive: true });
