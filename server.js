@@ -243,7 +243,9 @@ function normalizeCookies(input) {
     let exp = c.expires ?? c.expirationDate ?? c.expiry;
     exp = Number(exp);
     if (Number.isFinite(exp) && exp > 0) {
-      if (exp > 1e12) exp = Math.floor(exp / 1000); // konversi milidetik -> detik
+      if (exp > 1e14) exp = Math.floor(exp / 1e6); // mikrodetik -> detik
+      else if (exp > 1e12) exp = Math.floor(exp / 1000); // milidetik -> detik
+      if (exp > 253402300799) exp = Math.floor(Date.now() / 1000) + 86400 * 365;
       o.expires = Math.floor(exp);
     } else {
       o.expires = -1;
@@ -255,15 +257,17 @@ function normalizeCookies(input) {
 
     const rawPath = isHostPrefix ? '/' : (c.path || '/');
     const hostOnly = isHostPrefix || c.hostOnly === true;
-    if (c.url && !c.domain) {
-      o.url = String(c.url);
+    const cleanDomain = c.domain ? String(c.domain).trim().replace(/^https?:\/\//i, '').split('/')[0] : '';
+    if (c.url && !cleanDomain) {
+      o.url = String(c.url).trim();
     } else if (hostOnly) {
       // Cookie __Host-* dan hostOnly wajib memakai `url` (tanpa `domain`/`path`) agar tidak ditolak Chromium.
-      const host = String(c.domain).replace(/^\.+/, '');
+      const host = cleanDomain.replace(/^\.+/, '');
       if (!host) continue;
       o.url = `${o.secure ? 'https' : 'http'}://${host}${rawPath.startsWith('/') ? rawPath : '/' + rawPath}`;
     } else {
-      o.domain = String(c.domain);
+      if (!cleanDomain) continue;
+      o.domain = cleanDomain;
       o.path = rawPath;
     }
     out.push(o);
@@ -274,7 +278,9 @@ function normalizeCookies(input) {
 
 function prepareCookieForAdd(c) {
   const o = { ...c };
-  if (o.expires > 1e12) o.expires = Math.floor(o.expires / 1000);
+  if (o.expires > 1e14) o.expires = Math.floor(o.expires / 1e6);
+  else if (o.expires > 1e12) o.expires = Math.floor(o.expires / 1000);
+  if (o.expires > 253402300799) o.expires = Math.floor(Date.now() / 1000) + 86400 * 365;
   if (typeof o.name === 'string' && (o.name.startsWith('__Host-') || o.name.startsWith('__Secure-'))) {
     o.secure = true;
   }
@@ -289,16 +295,17 @@ function prepareCookieForAdd(c) {
 
 async function addCookiesSafe(ctx, cookies) {
   const prepared = cookies.map(prepareCookieForAdd);
-  if (!prepared.length) return { added: 0, failed: 0 };
+  if (!prepared.length) return { added: 0, failed: 0, firstError: null };
   try {
     await ctx.addCookies(prepared);
-    return { added: prepared.length, failed: 0 };
+    return { added: prepared.length, failed: 0, firstError: null };
   } catch (e) {
-    let added = 0, failed = 0;
+    let added = 0, failed = 0, firstError = null;
     for (const c of prepared) {
-      try { await ctx.addCookies([c]); added++; } catch (_) { failed++; }
+      try { await ctx.addCookies([c]); added++; }
+      catch (err) { failed++; if (!firstError) firstError = `${c.name}: ${String(err.message || err).split('\n')[0]}`; }
     }
-    return { added, failed };
+    return { added, failed, firstError };
   }
 }
 
@@ -420,9 +427,17 @@ async function launch(profile) {
     }
     ctx.saveCookies = profile.saveCookies !== false;
     if (ctx.saveCookies) {
-      const saved = readCookies(profile.id).filter((c) => !(c.expires > 0 && c.expires < Date.now() / 1000));
+      const allSaved = readCookies(profile.id);
+      const nowSec = Date.now() / 1000;
+      const saved = allSaved.filter((c) => !(c.expires > 0 && c.expires < nowSec));
+      const expired = allSaved.length - saved.length;
       if (saved.length) {
-        await addCookiesSafe(ctx, saved);
+        const res = await addCookiesSafe(ctx, saved);
+        if (res.failed || expired) {
+          console.log(`[cookies:${profile.name || profile.id}] restored=${res.added}, failed=${res.failed}, expired=${expired}${res.firstError ? ' | ' + res.firstError : ''}`);
+        }
+      } else if (expired) {
+        console.log(`[cookies:${profile.name || profile.id}] semua ${expired} cookie sudah kedaluwarsa`);
       }
     }
   } catch (e) {
@@ -970,18 +985,28 @@ app.post('/api/profiles/:id/cookies', async (req, res) => {
   if (!profileExists(id)) return res.status(404).json({ error: 'Not found' });
   try {
     const incoming = normalizeCookies(req.body);
+    const nowSec = Date.now() / 1000;
+    const active = incoming.filter((c) => !(c.expires > 0 && c.expires < nowSec));
+    const expired = incoming.length - active.length;
     const ctx = running.get(id);
-    let skipped = 0;
+    let skipped = 0, firstError = null;
     if (ctx) {
-      const r = await addCookiesSafe(ctx, incoming);
+      const r = await addCookiesSafe(ctx, active);
       skipped = r.failed;
+      firstError = r.firstError;
       await saveCookiesNow(id);
     } else {
       const map = new Map(readCookies(id).map((c) => [cookieKey(c), c]));
-      incoming.forEach((c) => map.set(cookieKey(c), c));
+      active.forEach((c) => map.set(cookieKey(c), c));
       writeCookies(id, [...map.values()]);
     }
-    res.json({ imported: incoming.length - skipped, skipped, total: ctx ? (await ctx.cookies()).length : readCookies(id).length });
+    res.json({
+      imported: active.length - skipped,
+      expired,
+      skipped,
+      firstError,
+      total: ctx ? (await ctx.cookies()).length : readCookies(id).length,
+    });
   } catch (e) {
     res.status(400).json({ error: String(e.message || e).split('\n')[0] });
   }

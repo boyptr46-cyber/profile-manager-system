@@ -785,7 +785,11 @@ $('#ckFile').onchange = async (e) => {
   try {
     const r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: await f.text() });
     const j = await r.json(); if (!r.ok) throw new Error(j.error);
-    await refresh(); updateCookiePanel(); alert(`${j.imported} cookie diimpor (total ${j.total}).`);
+    await refresh(); updateCookiePanel();
+    let msg = `${j.imported} cookie aktif diimpor (total ${j.total}).`;
+    if (j.expired) msg += `\n⚠ ${j.expired} cookie sudah kedaluwarsa (expired) dan dilewati.`;
+    if (j.skipped) msg += `\n⚠ ${j.skipped} cookie ditolak browser${j.firstError ? ': ' + j.firstError : ''}.`;
+    alert(msg);
   } catch (err) { alert('Gagal import: ' + err.message); }
 };
 $('#ckClear').onclick = async () => { if (!await askConfirm('Hapus semua cookies profil ini?')) return; await api(`/api/profiles/${editing}/cookies`, 'DELETE'); await refresh(); updateCookiePanel(); };
