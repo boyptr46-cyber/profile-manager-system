@@ -341,8 +341,8 @@ async function launch(profile) {
   };
   const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
   const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.map(normUrl).filter(isRestorableUrl) : [];
-  const startUrl = normUrl(profile.startUrl);
-  const restoreUrls = savedUrls.length ? savedUrls : (startUrl ? [startUrl] : []);
+  const startUrls = String(profile.startUrl || '').split(/\r?\n/).map(normUrl).filter(isRestorableUrl);
+  const restoreUrls = savedUrls.length ? savedUrls : startUrls;
   let isSmallApp = false;
   try {
     let geo = null;
@@ -885,18 +885,20 @@ const normStartUrl = (raw) => {
   if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
   return 'https://' + s;
 };
+const normStartUrls = (raw) => String(raw || '').split(/\r?\n/).map(normStartUrl).filter(Boolean).join('\n');
 
 app.post('/api/profiles/url', async (req, res) => {
   const list = load(), ids = idsOf(req);
   const clear = !!(req.body && req.body.clear);
+  const allTabs = !!(req.body && req.body.allTabs);
   const urls = Array.isArray(req.body && req.body.urls) ? req.body.urls.map(normStartUrl).filter(Boolean) : [];
   if (!clear && !urls.length) return res.status(400).json({ error: 'Isi minimal satu URL' });
   let n = 0, navigated = 0;
   for (const id of ids) {
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) continue;
-    const url = clear ? '' : urls[n % urls.length];
-    list[i].startUrl = url;
+    const profUrls = clear ? [] : (allTabs ? urls : [urls[n % urls.length]]);
+    list[i].startUrl = profUrls.join('\n');
     delete list[i].lastUrls;
     if (running.has(id)) {
       const ctx = running.get(id);
@@ -904,13 +906,16 @@ app.post('/api/profiles/url', async (req, res) => {
         ctx.skipSaveUrls = true;
       } else {
         ctx.skipSaveUrls = false;
-        ctx.lastUrls = [url];
+        ctx.lastUrls = [...profUrls];
         navigated++;
         (async () => {
           try {
-            const pg = ctx.pages()[0] || (await ctx.newPage());
-            await pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-          } catch (e) { console.error('bulk goto', url, e && e.message); }
+            const pages = ctx.pages();
+            for (let idx = 0; idx < profUrls.length; idx++) {
+              const pg = pages[idx] || (await ctx.newPage());
+              pg.goto(profUrls[idx], { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('bulk goto', profUrls[idx], e && e.message));
+            }
+          } catch (e) { console.error('bulk goto', e && e.message); }
         })();
       }
     }
@@ -931,7 +936,7 @@ app.post('/api/profiles', (req, res) => {
     ...pick(req.body),
   };
   if ('country' in p) p.country = normCountry(p.country);
-  if ('startUrl' in p) p.startUrl = normStartUrl(p.startUrl);
+  if ('startUrl' in p) p.startUrl = normStartUrls(p.startUrl);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -944,7 +949,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if (i < 0) return res.status(404).json({ error: 'Not found' });
   const patch = pick(req.body);
   if ('country' in patch) patch.country = normCountry(patch.country);
-  if ('startUrl' in patch) patch.startUrl = normStartUrl(patch.startUrl);
+  if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
   if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) {
     delete list[i].lastUrls;
     if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;

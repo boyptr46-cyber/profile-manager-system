@@ -131,7 +131,7 @@
     <label>Negara / Grup
       <select name="country" id="countrySel"></select>
     </label>
-    <label class="full">URL awal<input name="startUrl" placeholder="https://browserleaks.com/ip"></label>
+    <label class="full">URL awal (bisa lebih dari 1, satu URL per baris)<textarea name="startUrl" rows="2" placeholder="https://music.youtube.com&#10;https://open.spotify.com"></textarea></label>
     <label class="full">Catatan<textarea name="notes" rows="2"></textarea></label>
 
     <h3>Browser &amp; Fingerprint
@@ -635,14 +635,15 @@ function urlDlg(ids) {
   const d = document.createElement('dialog');
   d.style.width = '520px';
   d.innerHTML = `<div style="margin-bottom:12px;font-weight:600">🔗 Set URL awal untuk ${ids.length} profil</div>
-    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="uClear"> Kosongkan URL awal</label>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:8px"><input type="checkbox" id="uClear"> Kosongkan URL awal</label>
+    <label id="uAllWrap" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="uAllTabs"> Buka semua URL sekaligus (banyak tab) di tiap profil</label>
     <label id="uBox">Daftar URL, satu per baris
       <textarea id="uText" rows="6" placeholder="https://example.com&#10;https://situs-lain.com"></textarea>
     </label>
-    <div class="note" style="margin-top:8px">1 URL → dipakai semua profil terpilih. Beberapa URL → dibagi berurutan ke profil terpilih (berulang jika kurang).</div>
+    <div class="note" style="margin-top:8px">Jika <b>Buka semua URL sekaligus</b> dicentang, setiap profil akan membuka semua baris URL dalam tab terpisah. Jika tidak, beberapa URL dibagi bergilir 1 per profil.</div>
     <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
-  const clr = d.querySelector('#uClear'), box = d.querySelector('#uBox'), txt = d.querySelector('#uText');
-  clr.onchange = () => { box.style.display = clr.checked ? 'none' : ''; };
+  const clr = d.querySelector('#uClear'), allWrap = d.querySelector('#uAllWrap'), allTabs = d.querySelector('#uAllTabs'), box = d.querySelector('#uBox'), txt = d.querySelector('#uText');
+  clr.onchange = () => { box.style.display = allWrap.style.display = clr.checked ? 'none' : ''; };
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
     const v = e.target.dataset && e.target.dataset.v;
@@ -651,7 +652,7 @@ function urlDlg(ids) {
     try {
       const clear = clr.checked;
       const urls = clear ? [] : txt.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      const r = await api('/api/profiles/url', 'POST', { ids, clear, urls });
+      const r = await api('/api/profiles/url', 'POST', { ids, clear, urls, allTabs: allTabs.checked });
       close();
       toast(`✅ ${r.updated} profil diperbarui (${clear ? 'URL dikosongkan' : 'URL diterapkan'}${r.navigated ? `, ${r.navigated} profil berjalan langsung dibuka` : ''}).`);
       refresh();
